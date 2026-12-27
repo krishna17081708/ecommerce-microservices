@@ -116,6 +116,11 @@ amounts numerically. Fix: the column is now `MEDIUMTEXT` (exact bytes); Order go
 `V2__outbox_payload_as_text.sql` (its V1 was already applied, and applied migrations must never be edited); Order's
 test now checks the raw message contains `"totalAmount":3498.00`. Re-run live: Kafka received `3998.00`.
 
+> **Correction found in M3:** `ProcessedEvents` as described in section 2 did **not** detect duplicates. With
+> MySQL Connector/J's default settings, `ON DUPLICATE KEY UPDATE event_id = event_id` reports 1 row for a duplicate
+> too. The duplicate tests above passed only because the reservation's primary key caught the repeat. M3 fixed it
+> (`duplicate_count` column); see `M3-payment-and-saga.md`, section 6.
+
 ## 7. Trade-offs to discuss
 
 - **One topic, many event types:** Inventory receives `OrderConfirmed`/`OrderCancelled` it doesn't use yet and skips

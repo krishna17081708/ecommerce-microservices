@@ -10,17 +10,22 @@ import java.time.Instant;
 public interface ProcessedEventRepository extends JpaRepository<ProcessedEvent, String> {
 
     /**
-     * Inserts the event id, or does nothing if it is already there. Returns 1 for a new id, 0 for a duplicate.
+     * Inserts the event id, or, if it is already there, counts one more delivery. Returns <b>1 for a new id</b> and
+     * <b>2 for a duplicate</b>.
      *
-     * <p>{@code ON DUPLICATE KEY UPDATE event_id = event_id} is a no-op update, so MySQL reports 0 affected rows for a
-     * duplicate. Chosen over {@code INSERT IGNORE}, which would also silently ignore other errors.
+     * <p>Why the counter, instead of the no-op {@code ON DUPLICATE KEY UPDATE event_id = event_id} used in M2: MySQL
+     * reports a no-op update as 0 rows <i>only</i> without the {@code CLIENT_FOUND_ROWS} flag, and MySQL Connector/J
+     * sets that flag by default ({@code useAffectedRows=false}), so a duplicate came back as 1, exactly like a new row
+     * (found by M3's tests). A real change on the duplicate path is reported as 2 whatever the flag, and the counter
+     * is useful on its own: it shows how often Kafka redelivers. Chosen over {@code INSERT IGNORE}, which would also
+     * silently ignore other errors.
      */
     @Modifying
     @Query(value = """
-            INSERT INTO processed_events (event_id, event_type, processed_at)
-            VALUES (:eventId, :eventType, :processedAt)
-            ON DUPLICATE KEY UPDATE event_id = event_id
+            INSERT INTO processed_events (event_id, event_type, processed_at, duplicate_count)
+            VALUES (:eventId, :eventType, :processedAt, 0)
+            ON DUPLICATE KEY UPDATE duplicate_count = duplicate_count + 1
             """, nativeQuery = true)
-    int insertIfAbsent(@Param("eventId") String eventId, @Param("eventType") String eventType,
-                       @Param("processedAt") Instant processedAt);
+    int insertOrCountDuplicate(@Param("eventId") String eventId, @Param("eventType") String eventType,
+                               @Param("processedAt") Instant processedAt);
 }

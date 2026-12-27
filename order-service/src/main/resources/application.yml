@@ -21,6 +21,14 @@ spring:
       acks: all                # a send counts only when the broker has fully stored it
       properties:
         enable.idempotence: true   # broker drops duplicates caused by the producer's own retries
+    consumer:
+      group-id: order-service      # all Order instances share the work of reading inventory/payment events
+      auto-offset-reset: earliest  # a brand-new group starts from the oldest event, so nothing is missed
+      properties:
+        isolation.level: read_committed
+    listener:
+      ack-mode: record             # commit the offset after each record is fully processed
+      concurrency: 3               # listener threads (6 partitions across 2 topics)
   mvc:
     problemdetails:
       enabled: true            # standard JSON error bodies for validation errors

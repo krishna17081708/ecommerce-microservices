@@ -1,0 +1,137 @@
+package dev.concord.e2e;
+
+import dev.concord.events.Topics;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.mysql.MySQLContainer;
+import org.testcontainers.utility.MountableFile;
+
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The whole system for one test run: MySQL and Kafka in containers, and the three services as real processes
+ * ({@code java -jar <service>.jar}), each with its own application.yml, Flyway migrations, demo seed data and MySQL
+ * user — exactly what runs in production, only pointed at the containers.
+ *
+ * <p>Why processes and not three Spring contexts in this JVM: all three jars contain {@code application.yml} and
+ * {@code db/migration/V1__…}, which would collide on one classpath.
+ */
+final class ConcordStack implements AutoCloseable {
+
+    private static final String DB_PASSWORD = "e2e-service-password";
+
+    final MySQLContainer mysql = new MySQLContainer("mysql:8.4")
+            // the project's own init script: one database and one user per service (decision D8)
+            .withCopyFileToContainer(
+                    MountableFile.forHostPath(root().resolve("infra/mysql/init/01-create-databases.sh"), 0755),
+                    "/docker-entrypoint-initdb.d/01-create-databases.sh")
+            .withEnv("SERVICE_DB_PASSWORD", DB_PASSWORD);
+    final KafkaContainer kafka = new KafkaContainer("apache/kafka:4.4.0");
+
+    private final List<Process> processes = new ArrayList<>();
+    final int orderPort = freePort();
+    final int inventoryPort = freePort();
+    final int paymentPort = freePort();
+
+    void start() throws Exception {
+        mysql.start();
+        kafka.start();
+        createTopics();
+        start("inventory-service", inventoryPort, "inventory_db");
+        start("payment-service", paymentPort, "payment_db");
+        start("order-service", orderPort, "order_db",
+                "--concord.inventory.base-url=http://localhost:" + inventoryPort);
+        for (int port : List.of(inventoryPort, paymentPort, orderPort)) {
+            awaitHealthy(port);
+        }
+    }
+
+    /** Same topics as infra/kafka/create-topics.sh: 3 partitions each. */
+    private void createTopics() throws Exception {
+        try (Admin admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers()))) {
+            admin.createTopics(List.of(
+                    new NewTopic(Topics.ORDER_EVENTS, 3, (short) 1),
+                    new NewTopic(Topics.INVENTORY_EVENTS, 3, (short) 1),
+                    new NewTopic(Topics.PAYMENT_EVENTS, 3, (short) 1))).all().get();
+        }
+    }
+
+    private void start(String service, int port, String database, String... extraArgs) throws IOException {
+        Path jar = root().resolve(service + "/target/" + service + "-" + System.getProperty("concord.version") + ".jar");
+        if (!Files.exists(jar)) {
+            throw new IllegalStateException(jar + " not found: build it first (./mvnw verify builds everything)");
+        }
+        Path logDir = Path.of("target", "e2e-logs");
+        Files.createDirectories(logDir);
+        List<String> command = new ArrayList<>(List.of(
+                ProcessHandle.current().info().command().orElse("java"),
+                "-Xmx256m",
+                "-jar", jar.toString(),
+                "--server.port=" + port,
+                "--spring.datasource.url=jdbc:mysql://" + mysql.getHost() + ":" + mysql.getMappedPort(3306) + "/" + database,
+                "--spring.datasource.password=" + DB_PASSWORD,
+                "--spring.kafka.bootstrap-servers=" + kafka.getBootstrapServers()));
+        command.addAll(List.of(extraArgs));
+        Process process = new ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .redirectOutput(logDir.resolve(service + ".log").toFile())
+                .start();
+        processes.add(process);
+    }
+
+    private void awaitHealthy(int port) throws Exception {
+        HttpClient http = HttpClient.newHttpClient();
+        long deadline = System.currentTimeMillis() + 180_000;
+        while (System.currentTimeMillis() < deadline) {
+            for (Process p : processes) {
+                if (!p.isAlive()) {
+                    throw new IllegalStateException("A service exited during startup; see e2e-tests/target/e2e-logs");
+                }
+            }
+            try {
+                HttpResponse<String> response = http.send(HttpRequest.newBuilder(
+                        URI.create("http://localhost:" + port + "/actuator/health")).timeout(Duration.ofSeconds(2))
+                        .build(), HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() == 200 && response.body().contains("UP")) {
+                    return;
+                }
+            } catch (IOException notYet) {
+                // still starting
+            }
+            Thread.sleep(500);
+        }
+        throw new IllegalStateException("Service on port " + port + " did not become healthy in time");
+    }
+
+    @Override
+    public void close() {
+        processes.forEach(Process::destroy);
+        kafka.stop();
+        mysql.stop();
+    }
+
+    static Path root() {
+        return Path.of(System.getProperty("concord.root", "..")).toAbsolutePath().normalize();
+    }
+
+    private static int freePort() {
+        try (ServerSocket socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

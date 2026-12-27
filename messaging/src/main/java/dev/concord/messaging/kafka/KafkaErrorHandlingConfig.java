@@ -1,4 +1,4 @@
-package dev.concord.inventory.messaging;
+package dev.concord.messaging.kafka;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -7,13 +7,13 @@ import org.springframework.util.backoff.ExponentialBackOff;
 import tools.jackson.core.JacksonException;
 
 /**
- * What happens when the listener throws.
+ * What happens when a {@code @KafkaListener} throws. Shared by every service (moved here from Inventory in M3).
  *
  * <ul>
- *   <li>Temporary problems (database briefly down, deadlock victim): retry the same record with growing pauses
- *       (1 s, 2 s, 4 s … capped at 30 s) for up to 5 minutes. The partition waits meanwhile, which keeps events of
- *       one order in order.</li>
- *   <li>Unreadable JSON can never succeed, so it is not retried.</li>
+ *   <li>Temporary problems (database briefly down, deadlock victim, a duplicate-key race that will resolve itself on
+ *       the next attempt): retry the same record with growing pauses (1 s, 2 s, 4 s … capped at 30 s) for up to 5
+ *       minutes. The partition waits meanwhile, which keeps events of one order in order.</li>
+ *   <li>Unreadable JSON and invalid events can never succeed, so they are not retried.</li>
  * </ul>
  * After that the record is logged and skipped. Known gap until M4: a skipped event is only in the log; M4 sends it to a
  * dead-letter topic instead so it can be inspected and replayed.

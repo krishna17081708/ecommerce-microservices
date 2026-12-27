@@ -1,5 +1,7 @@
 package dev.concord.order;
 
+import dev.concord.events.Topics;
+import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
@@ -8,7 +10,8 @@ import org.testcontainers.mysql.MySQLContainer;
 
 /**
  * Real MySQL and Kafka in throwaway Docker containers, same versions as docker-compose.yml.
- * {@code @ServiceConnection} points Spring's datasource and Kafka settings at them automatically.
+ * {@code @ServiceConnection} points Spring's datasource and Kafka settings at them automatically. Topics are created
+ * before the saga listener starts (it subscribes to inventory.events and payment.events).
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
@@ -23,5 +26,20 @@ public class TestcontainersConfiguration {
     @ServiceConnection
     KafkaContainer kafka() {
         return new KafkaContainer("apache/kafka:4.4.0");
+    }
+
+    @Bean
+    NewTopic orderEvents() {
+        return new NewTopic(Topics.ORDER_EVENTS, 3, (short) 1);
+    }
+
+    @Bean
+    NewTopic inventoryEvents() {
+        return new NewTopic(Topics.INVENTORY_EVENTS, 3, (short) 1);
+    }
+
+    @Bean
+    NewTopic paymentEvents() {
+        return new NewTopic(Topics.PAYMENT_EVENTS, 3, (short) 1);
     }
 }

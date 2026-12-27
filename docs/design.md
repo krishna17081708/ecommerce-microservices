@@ -1,6 +1,6 @@
 # Concord design (M0)
 
-Status: decided on 2026-12-27. Changes after this point must update this file.
+Status: decided on 2026-12-27. Changes after this point must update this file. Updated in M3 (see §9).
 
 ## 1. Decisions and their costs
 
@@ -109,7 +109,7 @@ Every event is a JSON message with this envelope; the Kafka message key is `orde
 | `OrderCancelled` | Order | customerId, reason (`OUT_OF_STOCK`, `PAYMENT_FAILED`, `TIMEOUT`) |
 | `StockReserved` | Inventory | customerId, totalAmount, currency |
 | `StockRejected` | Inventory | reason, items that were short |
-| `StockReleased` | Inventory | items released |
+| `StockReleased` | Inventory | items[productId, quantity] released |
 | `PaymentSucceeded` | Payment | paymentId, amount |
 | `PaymentFailed` | Payment | reason (`INSUFFICIENT_FUNDS`, `UNKNOWN_CUSTOMER`) |
 | `PaymentRefunded` | Payment | paymentId, amount |
@@ -129,7 +129,10 @@ outbox(id BIGINT AUTO_INCREMENT PK, event_id CHAR(36) UNIQUE, topic VARCHAR(100)
        event_type VARCHAR(50), payload MEDIUMTEXT, created_at DATETIME(6), published_at DATETIME(6) NULL,
        INDEX (published_at, id))
 -- payload is text on purpose: MySQL's JSON type re-parses the document and stored 3998.00 as 3998.0 (found in M2)
-processed_events(event_id CHAR(36) PK, event_type VARCHAR(50), processed_at DATETIME(6))
+processed_events(event_id CHAR(36) PK, event_type VARCHAR(50), processed_at DATETIME(6),
+                 duplicate_count INT NOT NULL DEFAULT 0)
+-- duplicate check: INSERT … ON DUPLICATE KEY UPDATE duplicate_count = duplicate_count + 1 → 1 row = new, 2 = duplicate
+-- (a no-op update is reported as 1 row by MySQL Connector/J's defaults, so it can't tell duplicates apart; found in M3)
 ```
 
 order_db
@@ -143,7 +146,8 @@ inventory_db
 ```sql
 products(id VARCHAR(64) PK, name VARCHAR(200), price DECIMAL(12,2), currency CHAR(3),
          available INT NOT NULL CHECK (available >= 0), updated_at)
-reservations(order_id CHAR(36) PK, status VARCHAR(20), created_at, updated_at)
+reservations(order_id CHAR(36) PK, customer_id, status VARCHAR(20), total_amount NULL, currency NULL,
+             created_at, updated_at)   -- amount/currency NULL only for a CANCELLED marker
 reservation_items(order_id FK, product_id, quantity INT)
 ```
 Multi-item orders: all items are decremented in **one local transaction**, items sorted by product id (fixed lock
@@ -152,8 +156,11 @@ and `StockRejected` is published.
 
 payment_db
 ```sql
-customer_balances(customer_id VARCHAR(64) PK, balance DECIMAL(12,2) NOT NULL CHECK (balance >= 0), currency CHAR(3))
-payments(order_id CHAR(36) PK, customer_id, amount DECIMAL(12,2), status VARCHAR(30), created_at, updated_at)
+customer_balances(customer_id VARCHAR(64) PK, balance DECIMAL(12,2) NOT NULL CHECK (balance >= 0), currency CHAR(3),
+                  updated_at)
+payments(order_id CHAR(36) PK, payment_id CHAR(36) UNIQUE, customer_id, amount DECIMAL(12,2) NULL, currency NULL,
+         status VARCHAR(30), failure_reason VARCHAR(30) NULL, created_at, updated_at)
+-- amount/currency NULL only for a CANCELLED_BEFORE_CHARGE marker (OrderCancelled doesn't carry the amount)
 ```
 Charging uses the same atomic pattern: `UPDATE customer_balances SET balance = balance - ? WHERE customer_id = ? AND balance >= ?`.
 
@@ -184,3 +191,19 @@ users(id CHAR(36) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), rol
 | Kafka UI | 8090 |
 | MySQL | 3307 |
 | Kafka (from your machine) | 9094 |
+
+## 9. Changes in M3
+
+- **Duplicate detection fixed** (§6): `processed_events.duplicate_count`; the old no-op `ON DUPLICATE KEY UPDATE` could
+  not tell a duplicate from a new row under MySQL Connector/J's default `CLIENT_FOUND_ROWS`.
+- **Out-of-stock orders leave a Payment marker.** Payment only sees `OrderCancelled` and can't tell "stock rejected"
+  from "cancel overtook `StockReserved`", so it stores `CANCELLED_BEFORE_CHARGE` for every cancelled order it never
+  charged. Cost: one row per such order, never cleaned up (yet).
+- **Payment's cancel path uses `SELECT … FOR UPDATE`** on the `payments` row; a charge racing with it loses on the
+  primary key, rolls back fully (debit included) and is retried by the Kafka error handler.
+- **Order retries optimistic-lock conflicts in-process** (3 attempts, each a fresh transaction), then falls back to the
+  Kafka error handler.
+- The Inventory `CANCELLED` marker can't occur in normal running (same topic and key as `OrderCreated`); it protects
+  against an `OrderCreated` that is skipped and replayed later (M4 dead-letter replay).
+- `KafkaErrorHandlingConfig` moved to the shared `messaging` module; `StockReleased` items are `{productId, quantity}`.
+- End-to-end tests (`e2e-tests`, Failsafe, `./mvnw verify`) run the real service jars against Testcontainers.

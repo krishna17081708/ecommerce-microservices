@@ -10,11 +10,34 @@ spring:
     username: payment_svc
     password: ${SERVICE_DB_PASSWORD}
   jpa:
-    open-in-view: false        # no lazy DB queries while rendering the HTTP response
+    open-in-view: false
     hibernate:
-      ddl-auto: validate       # Flyway owns the schema; Hibernate only checks it matches the entities
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    # db/seed holds demo balances; a production setup would list only classpath:db/migration
+    locations: classpath:db/migration,classpath:db/seed
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9094}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: payment-service        # all Payment instances share the work
+      auto-offset-reset: earliest      # a brand-new group starts from the oldest event, so nothing is missed
+      properties:
+        isolation.level: read_committed
+    listener:
+      ack-mode: record                 # commit the offset after each record is fully processed
+      concurrency: 3                   # threads for the listener (6 partitions across 2 topics)
+
+concord:
+  outbox:
+    batch-size: 100
+    send-timeout: 10s
+    poll-interval-ms: 500
 
 management:
   endpoints:

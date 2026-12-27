@@ -22,6 +22,10 @@ public class ProcessedEvent {
     @Column(name = "processed_at", nullable = false)
     private Instant processedAt;
 
+    /** How many times the event arrived again after it was processed (redeliveries that were skipped). */
+    @Column(name = "duplicate_count", nullable = false)
+    private int duplicateCount;
+
     protected ProcessedEvent() {
         // for JPA
     }
@@ -36,5 +40,9 @@ public class ProcessedEvent {
 
     public Instant getProcessedAt() {
         return processedAt;
+    }
+
+    public int getDuplicateCount() {
+        return duplicateCount;
     }
 }

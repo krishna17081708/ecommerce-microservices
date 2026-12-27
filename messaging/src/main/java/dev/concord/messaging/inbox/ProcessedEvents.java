@@ -30,6 +30,6 @@ public class ProcessedEvents {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean firstTime(UUID eventId, String eventType) {
-        return repository.insertIfAbsent(eventId.toString(), eventType, Instant.now()) == 1;
+        return repository.insertOrCountDuplicate(eventId.toString(), eventType, Instant.now()) == 1;
     }
 }

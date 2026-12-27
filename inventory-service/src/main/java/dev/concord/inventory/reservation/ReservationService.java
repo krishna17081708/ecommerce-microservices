@@ -2,8 +2,11 @@ package dev.concord.inventory.reservation;
 
 import dev.concord.events.EventEnvelope;
 import dev.concord.events.EventTypes;
+import dev.concord.events.OrderCancelled;
+import dev.concord.events.OrderConfirmed;
 import dev.concord.events.OrderCreated;
 import dev.concord.events.StockRejected;
+import dev.concord.events.StockReleased;
 import dev.concord.events.StockReserved;
 import dev.concord.events.Topics;
 import dev.concord.inventory.product.ProductRepository;
@@ -17,13 +20,17 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Comparator;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 
 /**
- * Reacts to {@code OrderCreated}: reserve every item, or none.
+ * Inventory's saga steps: reserve on {@code OrderCreated}, commit on {@code OrderConfirmed}, release on
+ * {@code OrderCancelled}. Each runs in ONE local transaction (event id recorded, stock/reservation changed, outbox
+ * row written), then the Kafka offset is committed.
  *
- * <p>Everything below happens in ONE local transaction, then the Kafka offset is committed:
+ * <p>{@code OrderCreated}, reserve every item or none:
  * <ol>
  *   <li>record the event id (duplicate → stop, nothing happens twice);</li>
  *   <li>skip if this order already has a reservation row (also covers the M3 cancellation marker);</li>
@@ -58,8 +65,10 @@ public class ReservationService {
             return null;
         }
         String orderId = event.orderId().toString();
-        if (reservations.existsById(orderId)) {
-            log.info("Order {} already has a reservation; nothing to do", orderId);
+        Optional<Reservation> existing = reservations.findById(orderId);
+        if (existing.isPresent()) {
+            // Usually the cancellation marker: the order was already cancelled, so reserve nothing.
+            log.info("Order {} already has reservation status {}; nothing to do", orderId, existing.get().getStatus());
             return null;
         }
         OrderCreated order = event.payload();
@@ -105,5 +114,69 @@ public class ReservationService {
                 new StockRejected("INSUFFICIENT_STOCK", shortOf)));
         log.info("Rejected order {}: not enough {}", orderId, shortOf);
         return ReservationStatus.REJECTED;
+    }
+
+    /** {@code OrderConfirmed}: the reserved units are sold. Stock was already taken at reservation time. */
+    @Transactional
+    public ReservationStatus handleOrderConfirmed(EventEnvelope<OrderConfirmed> event) {
+        if (!processedEvents.firstTime(event.eventId(), event.eventType())) {
+            log.info("Duplicate {} {} for order {} ignored", event.eventType(), event.eventId(), event.orderId());
+            return null;
+        }
+        String orderId = event.orderId().toString();
+        Optional<Reservation> found = reservations.findById(orderId);
+        if (found.isEmpty() || found.get().getStatus() != ReservationStatus.RESERVED) {
+            // Can't happen in a correct flow (an order is only confirmed after its stock was reserved). Log loudly.
+            log.error("OrderConfirmed for order {} but reservation is {}", orderId,
+                    found.map(r -> r.getStatus().name()).orElse("missing"));
+            return null;
+        }
+        found.get().commit();
+        log.info("Reservation for order {} COMMITTED", orderId);
+        return ReservationStatus.COMMITTED;
+    }
+
+    /**
+     * {@code OrderCancelled} (decision D6, the single compensation trigger):
+     * <ul>
+     *   <li>RESERVED: give every unit back (atomic UPDATE, product-id order), mark RELEASED, publish
+     *       {@code StockReleased};</li>
+     *   <li>no reservation yet: store a CANCELLED marker so a later {@code OrderCreated} reserves nothing;</li>
+     *   <li>REJECTED / RELEASED / CANCELLED: nothing is held, nothing to do.</li>
+     * </ul>
+     */
+    @Transactional
+    public ReservationStatus handleOrderCancelled(EventEnvelope<OrderCancelled> event) {
+        if (!processedEvents.firstTime(event.eventId(), event.eventType())) {
+            log.info("Duplicate {} {} for order {} ignored", event.eventType(), event.eventId(), event.orderId());
+            return null;
+        }
+        String orderId = event.orderId().toString();
+        Optional<Reservation> found = reservations.findById(orderId);
+        if (found.isEmpty()) {
+            reservations.save(Reservation.cancelledMarker(orderId, event.payload().customerId()));
+            log.info("Order {} cancelled before OrderCreated was handled; marker stored", orderId);
+            return ReservationStatus.CANCELLED;
+        }
+        Reservation reservation = found.get();
+        if (reservation.getStatus() == ReservationStatus.COMMITTED) {
+            log.error("OrderCancelled for order {} whose reservation is already COMMITTED; ignored", orderId);
+            return null;
+        }
+        if (reservation.getStatus() != ReservationStatus.RESERVED) {
+            log.info("Order {} cancelled; reservation is {}, nothing to release", orderId, reservation.getStatus());
+            return null;
+        }
+        Instant now = Instant.now();
+        List<ReservationItem> items = reservation.getItems().stream()
+                .sorted(Comparator.comparing(ReservationItem::getProductId)) // same lock order as reserving
+                .toList();
+        items.forEach(item -> products.giveBack(item.getProductId(), item.getQuantity(), now));
+        reservation.release();
+        outbox.append(Topics.INVENTORY_EVENTS, EventEnvelope.of(EventTypes.STOCK_RELEASED, event.orderId(),
+                event.correlationId(), new StockReleased(items.stream()
+                        .map(i -> new StockReleased.Item(i.getProductId(), i.getQuantity())).toList())));
+        log.info("Released stock for cancelled order {}", orderId);
+        return ReservationStatus.RELEASED;
     }
 }

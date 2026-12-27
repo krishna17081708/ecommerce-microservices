@@ -32,10 +32,11 @@ public class Reservation {
     @Column(name = "status", nullable = false, length = 20)
     private ReservationStatus status;
 
-    @Column(name = "total_amount", nullable = false, precision = 12, scale = 2)
+    /** NULL only for a cancellation marker. */
+    @Column(name = "total_amount", precision = 12, scale = 2)
     private BigDecimal totalAmount;
 
-    @Column(name = "currency", nullable = false, columnDefinition = "char(3)")
+    @Column(name = "currency", columnDefinition = "char(3)")
     private String currency;
 
     @Column(name = "created_at", nullable = false)
@@ -62,6 +63,29 @@ public class Reservation {
         this.items = new ArrayList<>(items);
         this.createdAt = Instant.now();
         this.updatedAt = this.createdAt;
+    }
+
+    /** OrderCancelled arrived before OrderCreated: remember it, so a later OrderCreated reserves nothing. */
+    public static Reservation cancelledMarker(String orderId, String customerId) {
+        return new Reservation(orderId, customerId, ReservationStatus.CANCELLED, null, null, List.of());
+    }
+
+    /** The order was confirmed: the units are sold for good. */
+    public void commit() {
+        moveFrom(ReservationStatus.RESERVED, ReservationStatus.COMMITTED);
+    }
+
+    /** The order was cancelled: the caller gives the units back to stock. */
+    public void release() {
+        moveFrom(ReservationStatus.RESERVED, ReservationStatus.RELEASED);
+    }
+
+    private void moveFrom(ReservationStatus expected, ReservationStatus next) {
+        if (status != expected) {
+            throw new IllegalStateException("Reservation " + orderId + " is " + status + ", not " + expected);
+        }
+        this.status = next;
+        this.updatedAt = Instant.now();
     }
 
     public String getOrderId() {

@@ -28,6 +28,8 @@
         <module>order-service</module>
         <module>inventory-service</module>
         <module>payment-service</module>
+        <!-- Last on purpose: its tests start the three services' packaged jars, so they must be built first. -->
+        <module>e2e-tests</module>
     </modules>
 
     <dependencyManagement>
