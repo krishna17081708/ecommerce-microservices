@@ -1,6 +1,6 @@
 # Concord design (M0)
 
-Status: decided on 2026-12-27. Changes after this point must update this file. Updated in M3, M4 and M5 (see §9–§11).
+Status: decided on 2026-12-27. Changes after this point must update this file. Updated in M3–M6 (see §9–§12).
 
 ## 1. Decisions and their costs
 
@@ -165,9 +165,11 @@ payments(order_id CHAR(36) PK, payment_id CHAR(36) UNIQUE, customer_id, amount D
 ```
 Charging uses the same atomic pattern: `UPDATE customer_balances SET balance = balance - ? WHERE customer_id = ? AND balance >= ?`.
 
-notification_db (M6)
+notification_db (M6; consumer only, so `processed_events` but no `outbox`)
 ```sql
-notifications(id BIGINT PK, event_id CHAR(36) UNIQUE, order_id, customer_id, type VARCHAR(30), message TEXT, created_at)
+notifications(id BIGINT AUTO_INCREMENT PK, event_id CHAR(36) UNIQUE, order_id CHAR(36), customer_id VARCHAR(64),
+              type VARCHAR(30) CHECK IN ('ORDER_CONFIRMED','ORDER_CANCELLED'), message TEXT, created_at DATETIME(6),
+              UNIQUE (order_id, type), INDEX (customer_id, created_at))
 ```
 
 auth_db (M7)
@@ -181,6 +183,7 @@ users(id CHAR(36) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), rol
 2. For each product: initial stock − available = quantity in `COMMITTED` reservations (+ `RESERVED` ones still in flight).
 3. Money: sum of `CHARGED` payments = sum of `CONFIRMED` order totals; every cancelled order that was charged is `REFUNDED`.
 4. No `eventId` is processed twice by the same service.
+5. (M6) Every final order has exactly one notification, matching its status, for its customer.
 
 Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the stricter per-order ones, are in §11.
 
@@ -249,3 +252,22 @@ Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the
   doesn't wait the default 45 s for Kafka to drop its killed predecessor from the group. The services' own
   `application.yml` keep Kafka's defaults.
 - No production code changed in M5.
+
+## 12. Changes in M6
+
+- **Notification service** (port 8084, `notification_db`, consumer group `notification-service`): reads
+  `order.events`, acts on `OrderConfirmed` / `OrderCancelled`, skips `OrderCreated` by header. Each final event stores
+  one row in `notifications` and logs one "email" line (`EMAIL to customer … [ORDER_CONFIRMED]: …`), in the same
+  transaction as the inbox record. `GET /notifications` (header `X-Customer-Id`, D9; `limit` 1–100, default 50)
+  lists the caller's notifications, newest first.
+- **Three duplicate guards:** the inbox (`processed_events`, same eventId); the business check "this order already
+  has a notification of this type" (a *different* event saying the same thing: new eventId, so the inbox can't see
+  it); and the unique key `(order_id, type)` as the database backstop.
+- **Consumer-only wiring:** Notification scans only `messaging.inbox`, `messaging.kafka` and `messaging.logging`.
+  Scanning all of `dev.concord` would start an outbox poller and require an `outbox` table that stays empty forever.
+  Failed records still go to `order.events.DLT` (the error handler's producer).
+- **Consistency rule 5** (checker, e2e): every final order has exactly one notification, of the kind matching its
+  status, sent to the order's customer; none for an order that isn't final. The M4 replay snapshot now includes
+  notifications, so "replay twice changes nothing" covers them too.
+- Notification is a leaf: if it is down, orders still complete; notifications are sent when it comes back
+  (it resumes from its committed offsets).

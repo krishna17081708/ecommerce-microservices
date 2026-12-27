@@ -11,6 +11,7 @@ was built, the flow, the concepts and the trade-offs. Paste them in order: each 
 | M3 — Payment service and full saga | [M3-payment-and-saga.md](M3-payment-and-saga.md) | done |
 | M4 — Idempotency and failure handling | [M4-failure-handling.md](M4-failure-handling.md) | done |
 | M5 — Proof tests | [M5-proof-tests.md](M5-proof-tests.md) | done |
-| M6 — Notification service | written when M6 is finished | next |
+| M6 — Notification service | [M6-notification-service.md](M6-notification-service.md) | done |
+| M7 — Auth and API gateway | written when M7 is finished | next |
 
 The plan for all milestones is in [../../ROADMAP.md](../../ROADMAP.md); the design is in [../design.md](../design.md).

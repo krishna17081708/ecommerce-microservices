@@ -195,7 +195,8 @@ class SagaEndToEndIT {
     /**
      * M4 "done when": replaying every event twice changes nothing. All records of all three topics (from every test
      * in this class) are sent again, twice, exactly as they were. Afterwards the whole business state (every order,
-     * product, reservation, balance, payment, and the number of events each service has emitted) must be identical,
+     * product, reservation, balance, payment, notification (M6), and the number of events each service has emitted)
+     * must be identical,
      * and each service must have counted exactly two duplicates for every event it handles.
      */
     @Test
@@ -223,7 +224,8 @@ class SagaEndToEndIT {
             assertThat(replay.duplicateCount(db) - duplicatesBefore.get(db)).as(db).isEqualTo(2 * handled);
         }
         System.out.println("[e2e] replayed " + everything.size() + " records twice; state unchanged; "
-                + before.get("orders").size() + " orders compared");
+                + before.get("orders").size() + " orders and " + before.get("notifications").size()
+                + " notifications compared");
     }
 
     // ---------------------------------------------------------------- helpers
@@ -233,9 +235,11 @@ class SagaEndToEndIT {
     }
 
     private static Map<String, Long> duplicateCounts(EventReplay replay) throws Exception {
-        return Map.of("order_db", replay.duplicateCount("order_db"),
-                "inventory_db", replay.duplicateCount("inventory_db"),
-                "payment_db", replay.duplicateCount("payment_db"));
+        Map<String, Long> counts = new java.util.HashMap<>();
+        for (String db : EventReplay.HANDLED.keySet()) {
+            counts.put(db, replay.duplicateCount(db));
+        }
+        return counts;
     }
 
     private static String awaitPaymentStatusIn(String orderId, List<String> expected) throws Exception {

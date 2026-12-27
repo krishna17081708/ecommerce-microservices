@@ -37,11 +37,13 @@ final class EventReplay {
     static final Map<String, List<String>> GROUP_TOPICS = Map.of(
             "order-service", List.of(Topics.INVENTORY_EVENTS, Topics.PAYMENT_EVENTS),
             "inventory-service", List.of(Topics.ORDER_EVENTS),
-            "payment-service", List.of(Topics.INVENTORY_EVENTS, Topics.ORDER_EVENTS));
+            "payment-service", List.of(Topics.INVENTORY_EVENTS, Topics.ORDER_EVENTS),
+            "notification-service", List.of(Topics.ORDER_EVENTS));
     static final Map<String, Set<String>> HANDLED = Map.of(
             "order_db", Set.of(EventTypes.STOCK_REJECTED, EventTypes.PAYMENT_FAILED, EventTypes.PAYMENT_SUCCEEDED),
             "inventory_db", Set.of(EventTypes.ORDER_CREATED, EventTypes.ORDER_CONFIRMED, EventTypes.ORDER_CANCELLED),
-            "payment_db", Set.of(EventTypes.STOCK_RESERVED, EventTypes.ORDER_CANCELLED));
+            "payment_db", Set.of(EventTypes.STOCK_RESERVED, EventTypes.ORDER_CANCELLED),
+            "notification_db", Set.of(EventTypes.ORDER_CONFIRMED, EventTypes.ORDER_CANCELLED));
 
     private final ConcordStack stack;
 
@@ -162,7 +164,8 @@ final class EventReplay {
     }
 
     /**
-     * The business state of the whole system, as text: every order, product, reservation, balance and payment, and
+     * The business state of the whole system, as text: every order, product, reservation, balance, payment and
+     * notification, and
      * how many events each service has written to its outbox. If a replay changed anything, this changes.
      */
     Map<String, List<String>> snapshot() throws Exception {
@@ -172,6 +175,8 @@ final class EventReplay {
         queries.put("reservations", "SELECT order_id, status FROM inventory_db.reservations ORDER BY order_id");
         queries.put("balances", "SELECT customer_id, balance FROM payment_db.customer_balances ORDER BY customer_id");
         queries.put("payments", "SELECT order_id, status FROM payment_db.payments ORDER BY order_id");
+        queries.put("notifications", "SELECT order_id, type, customer_id, event_id FROM notification_db.notifications "
+                + "ORDER BY order_id, type");
         queries.put("outbox", "SELECT 'order', COUNT(*) FROM order_db.outbox UNION ALL "
                 + "SELECT 'inventory', COUNT(*) FROM inventory_db.outbox UNION ALL "
                 + "SELECT 'payment', COUNT(*) FROM payment_db.outbox");

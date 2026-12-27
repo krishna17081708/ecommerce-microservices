@@ -21,14 +21,15 @@
         <java.version>21</java.version>
     </properties>
 
-    <!-- One module per service. Notification, auth and gateway are added in M6/M7. -->
+    <!-- One module per service. Auth and gateway are added in M7. -->
     <modules>
         <module>events</module>
         <module>messaging</module>
         <module>order-service</module>
         <module>inventory-service</module>
         <module>payment-service</module>
-        <!-- Last on purpose: its tests start the three services' packaged jars, so they must be built first. -->
+        <module>notification-service</module>
+        <!-- Last on purpose: its tests start the services' packaged jars, so they must be built first. -->
         <module>e2e-tests</module>
     </modules>
 

@@ -158,6 +158,14 @@ class ProofIT {
         crashDuringOrders("order-service", stack.orderPort, "order_db.orders", 8);
     }
 
+    /** M6: Notification is a leaf (nobody waits for it), so orders finish anyway; the checker's rule 5 then proves
+     *  that every final order still got exactly one notification, with redeliveries after the crash dropped. */
+    @Test
+    @Order(6)
+    void notificationCrashesDuringOrders_everyFinalOrderGetsExactlyOneNotification() throws Exception {
+        crashDuringOrders("notification-service", stack.notificationPort, "notification_db.notifications", 3);
+    }
+
     /**
      * Tests the test: a checker that never fails proves nothing. Each rule is broken by hand in the database, the
      * checker must report it, and the damage is undone. (Rule 1 can't be faked this way: a PENDING order is
@@ -182,6 +190,17 @@ class ProofIT {
             exec("UPDATE payment_db.customer_balances SET balance = balance + 1 WHERE customer_id = 'cust-alice'");
         }
 
+        String notified = rows("SELECT order_id FROM notification_db.notifications LIMIT 1").getFirst().getFirst();
+        exec("CREATE TABLE notification_db.notifications_backup AS SELECT * FROM notification_db.notifications "
+                + "WHERE order_id = '" + notified + "'");
+        exec("DELETE FROM notification_db.notifications WHERE order_id = '" + notified + "'");
+        try {
+            assertThat(checker.violations()).anyMatch(v -> v.startsWith("rule 5: order " + notified));
+        } finally {
+            exec("INSERT INTO notification_db.notifications SELECT * FROM notification_db.notifications_backup");
+            exec("DROP TABLE notification_db.notifications_backup");
+        }
+
         String eventId = rows("SELECT event_id FROM payment_db.processed_events LIMIT 1").getFirst().getFirst();
         exec("CREATE TABLE payment_db.processed_backup AS SELECT * FROM payment_db.processed_events "
                 + "WHERE event_id = '" + eventId + "'");
@@ -193,7 +212,8 @@ class ProofIT {
             exec("INSERT INTO payment_db.processed_events SELECT * FROM payment_db.processed_backup");
             exec("DROP TABLE payment_db.processed_backup");
         }
-        System.out.println("[e2e] checker reported each hand-made break (stock +1, balance -1, inbox row deleted)");
+        System.out.println("[e2e] checker reported each hand-made break "
+                + "(stock +1, balance -1, notification deleted, inbox row deleted)");
     }
 
     // ---------------------------------------------------------------- the crash harness

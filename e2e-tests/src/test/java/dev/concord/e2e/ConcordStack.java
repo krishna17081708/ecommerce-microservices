@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The whole system for one test run: MySQL and Kafka in containers, and the three services as real processes
+ * The whole system for one test run: MySQL and Kafka in containers, and the four services as real processes
  * ({@code java -jar <service>.jar}), each with its own application.yml, Flyway migrations, demo seed data and MySQL
  * user — exactly what runs in production, only pointed at the containers.
  *
@@ -51,6 +51,7 @@ final class ConcordStack implements AutoCloseable {
     final int orderPort = freePort();
     final int inventoryPort = freePort();
     final int paymentPort = freePort();
+    final int notificationPort = freePort();
 
     void start() throws Exception {
         mysql.start();
@@ -58,12 +59,13 @@ final class ConcordStack implements AutoCloseable {
         createTopics();
         start("inventory-service", inventoryPort, "inventory_db");
         start("payment-service", paymentPort, "payment_db");
+        start("notification-service", notificationPort, "notification_db");
         start("order-service", orderPort, "order_db",
                 "--concord.inventory.base-url=http://localhost:" + inventoryPort,
                 // short timeout so the timeout test doesn't wait 2 minutes; still far above a normal saga (~1-2 s)
                 "--concord.order.timeout.pending-timeout=" + ORDER_TIMEOUT.toSeconds() + "s",
                 "--concord.order.timeout.check-interval-ms=1000");
-        for (int port : List.of(inventoryPort, paymentPort, orderPort)) {
+        for (int port : List.of(inventoryPort, paymentPort, notificationPort, orderPort)) {
             awaitHealthy(port);
         }
     }

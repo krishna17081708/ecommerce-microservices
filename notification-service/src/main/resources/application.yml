@@ -1,0 +1,43 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: notification-service
+  datasource:
+    # Each service has its own database and its own MySQL user (see infra/mysql/init).
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3307}/notification_db
+    username: notification_svc
+    password: ${SERVICE_DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9094}
+    producer:
+      # Notification publishes no events; the producer is only used to send a failed record to order.events.DLT.
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: notification-service   # its own group: it gets every order event, independently of Inventory/Payment
+      auto-offset-reset: earliest      # a brand-new group starts from the oldest event, so nothing is missed
+      properties:
+        isolation.level: read_committed
+    listener:
+      ack-mode: record                 # commit the offset after each record is fully processed
+      concurrency: 3                   # one consumer thread per partition of order.events
+
+logging:
+  pattern:
+    # every line shows which request/order it belongs to (filled from the event; see LogContext)
+    level: "%5p [corr=%X{correlationId:-} order=%X{orderId:-}]"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

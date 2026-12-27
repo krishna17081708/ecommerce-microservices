@@ -32,7 +32,9 @@ import java.util.TreeMap;
  *       that was cancelled must be REFUNDED); per customer, money taken = their CHARGED payments;</li>
  *   <li>no event lost or applied twice: every outbox row reached Kafka, every event a service handles is in its
  *       {@code processed_events} (the primary key allows it only once), each saga step emitted exactly one event per
- *       order, and nothing was dead-lettered.</li>
+ *       order, and nothing was dead-lettered;</li>
+ *   <li>(M6) every final order has exactly one notification, of the kind matching its status, for its customer; no
+ *       notification for an order that isn't final.</li>
  * </ol>
  *
  * <p>It reads every service's database through the test's root connection. That is only possible because all
@@ -48,7 +50,10 @@ final class ConsistencyChecker {
     /** How much later than the timeout a PENDING order counts as stuck: one checker interval plus slack. */
     private static final long GRACE_SECONDS = 10;
     private static final Map<String, String> SERVICE_OF_DB = Map.of(
-            "order_db", "order-service", "inventory_db", "inventory-service", "payment_db", "payment-service");
+            "order_db", "order-service", "inventory_db", "inventory-service", "payment_db", "payment-service",
+            "notification_db", "notification-service");
+    /** Services that publish events (Notification only consumes, so it has no outbox). */
+    private static final List<String> OUTBOX_DBS = List.of("order_db", "inventory_db", "payment_db");
 
     private final ConcordStack stack;
     private final EventReplay replay;
@@ -92,6 +97,7 @@ final class ConsistencyChecker {
         stockReconciles(s, v);
         moneyReconciles(s, v);
         eventsOnceEach(s, v);
+        oneNotificationPerFinalOrder(s, v);
         lastSummary = summary(s);
         return v;
     }
@@ -253,6 +259,27 @@ final class ConsistencyChecker {
         return counts;
     }
 
+    // ------------------------------------------------------------------ rule 5 (M6)
+
+    private void oneNotificationPerFinalOrder(Snapshot s, List<String> v) {
+        s.orders.forEach((orderId, o) -> {
+            List<String[]> sent = s.notifications.getOrDefault(orderId, List.of());
+            String expected = switch (o.status) {
+                case "CONFIRMED" -> "ORDER_CONFIRMED";
+                case "CANCELLED" -> "ORDER_CANCELLED";
+                default -> null; // in flight: nothing should have been sent yet
+            };
+            List<String> types = sent.stream().map(n -> n[0]).toList();
+            if (expected == null ? !sent.isEmpty() : !types.equals(List.of(expected))) {
+                v.add("rule 5: order " + orderId + " is " + o.status + " but has notifications " + types);
+            }
+            sent.stream().filter(n -> !n[1].equals(o.customer)).forEach(n -> v.add("rule 5: order " + orderId
+                    + " belongs to " + o.customer + " but its notification went to " + n[1]));
+        });
+        s.notifications.keySet().stream().filter(id -> !s.orders.containsKey(id))
+                .forEach(id -> v.add("rule 5: notification for unknown order " + id));
+    }
+
     // ------------------------------------------------------------------ loading
 
     /** Consumers caught up, outboxes drained, and no order PENDING (or the timeout window plus grace has passed). */
@@ -271,8 +298,13 @@ final class ConsistencyChecker {
 
     private Snapshot load() throws Exception {
         Snapshot s = new Snapshot();
-        for (List<String> r : rows("SELECT id, status, total_amount, COALESCE(cancel_reason, '') FROM order_db.orders")) {
-            s.orders.put(r.get(0), new Order(r.get(1), new BigDecimal(r.get(2)), r.get(3)));
+        for (List<String> r : rows("SELECT id, status, total_amount, COALESCE(cancel_reason, ''), customer_id "
+                + "FROM order_db.orders")) {
+            s.orders.put(r.get(0), new Order(r.get(1), new BigDecimal(r.get(2)), r.get(3), r.get(4)));
+        }
+        for (List<String> r : rows("SELECT order_id, type, customer_id FROM notification_db.notifications")) {
+            s.notifications.computeIfAbsent(r.get(0), k -> new ArrayList<>()).add(new String[]{r.get(1), r.get(2)});
+            s.notificationCount++;
         }
         s.orderItems = itemsByOrder("SELECT order_id, product_id, SUM(quantity) FROM order_db.order_items "
                 + "GROUP BY order_id, product_id");
@@ -290,13 +322,15 @@ final class ConsistencyChecker {
         for (List<String> r : rows("SELECT customer_id, balance FROM payment_db.customer_balances")) {
             s.balances.put(r.get(0), new BigDecimal(r.get(1)));
         }
-        for (String db : SERVICE_OF_DB.keySet()) {
+        for (String db : OUTBOX_DBS) {
             List<OutboxRow> outbox = new ArrayList<>();
             for (List<String> r : rows("SELECT event_id, message_key, event_type, published_at IS NOT NULL FROM "
                     + db + ".outbox")) {
                 outbox.add(new OutboxRow(r.get(0), r.get(1), r.get(2), r.get(3).equals("1")));
             }
             s.outbox.put(db, outbox);
+        }
+        for (String db : SERVICE_OF_DB.keySet()) {
             Set<String> processed = new HashSet<>();
             rows("SELECT event_id FROM " + db + ".processed_events").forEach(r -> processed.add(r.get(0)));
             s.processed.put(db, processed);
@@ -338,7 +372,7 @@ final class ConsistencyChecker {
         Map<String, Long> byOutcome = new TreeMap<>();
         s.orders.values().forEach(o -> byOutcome.merge(
                 o.status + (o.cancelReason.isEmpty() ? "" : "/" + o.cancelReason), 1L, Long::sum));
-        return "orders=" + s.orders.size() + " " + byOutcome
+        return "orders=" + s.orders.size() + " " + byOutcome + ", notifications=" + s.notificationCount
                 + ", Kafka records=" + s.kafkaRecords + " (distinct events=" + s.kafka.size()
                 + "), duplicates skipped by inboxes=" + s.duplicatesSkipped;
     }
@@ -358,7 +392,7 @@ final class ConsistencyChecker {
         return rows;
     }
 
-    private record Order(String status, BigDecimal total, String cancelReason) {
+    private record Order(String status, BigDecimal total, String cancelReason, String customer) {
     }
 
     private record Payment(String status, String customer, BigDecimal amount) {
@@ -381,6 +415,9 @@ final class ConsistencyChecker {
         final Map<String, List<OutboxRow>> outbox = new HashMap<>();
         final Map<String, Set<String>> processed = new HashMap<>();
         final Map<String, KafkaEvent> kafka = new HashMap<>();
+        /** order id → [type, customer] of each notification sent for it */
+        final Map<String, List<String[]>> notifications = new HashMap<>();
+        long notificationCount;
         long kafkaRecords;
         long duplicatesSkipped;
         long deadLettered;
