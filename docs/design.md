@@ -68,7 +68,7 @@ Order checker: CANCELLED (reason TIMEOUT) ─OrderCancelled─► Inventory: rel
 
 | Race | Rule |
 |---|---|
-| Timeout and `PaymentSucceeded` reach Order at the same time | the state change is `UPDATE orders SET status = ? WHERE id = ? AND status = 'PENDING'`; only one wins. The loser is ignored and logged. |
+| Timeout and `PaymentSucceeded` reach Order at the same time | optimistic locking: `orders.version` (`@Version`) makes the second commit fail instead of overwriting the first. The loser reloads, sees a final state, and is ignored and logged. (Chosen over a conditional UPDATE in M1 because the state machine lives in the entity; cost: the loser needs a retry path.) |
 | Payment charges, then `OrderCancelled` arrives | Payment refunds and publishes `PaymentRefunded`. |
 | `OrderCancelled` reaches Payment **before** `StockReserved` (different topics, so no ordering between them) | Payment stores a **cancellation marker** (`payments` row with status `CANCELLED_BEFORE_CHARGE`); a later `StockReserved` for that order is skipped, never charged. |
 | `OrderCancelled` reaches Inventory **before** `OrderCreated` | same idea: a `reservations` row with status `CANCELLED`; a later `OrderCreated` is skipped, nothing reserved. |

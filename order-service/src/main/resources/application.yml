@@ -13,8 +13,26 @@ spring:
     open-in-view: false        # no lazy DB queries while rendering the HTTP response
     hibernate:
       ddl-auto: validate       # Flyway owns the schema; Hibernate only checks it matches the entities
+    properties:
+      hibernate.jdbc.time_zone: UTC   # store every timestamp in UTC
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9094}
+    producer:
+      acks: all                # a send counts only when the broker has fully stored it
+      properties:
+        enable.idempotence: true   # broker drops duplicates caused by the producer's own retries
+  mvc:
+    problemdetails:
+      enabled: true            # standard JSON error bodies for validation errors
+
+concord:
+  inventory:
+    base-url: ${INVENTORY_URL:http://localhost:8082}
+    timeout: 2s
+  outbox:
+    batch-size: 100
+    send-timeout: 10s
+    poll-interval-ms: 500
 
 management:
   endpoints:
