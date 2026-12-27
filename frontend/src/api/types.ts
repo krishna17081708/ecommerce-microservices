@@ -4,7 +4,7 @@
 // that the backend would disagree with, except summing the order slip for display.
 
 export type OrderStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED';
-export type CancelReason = 'OUT_OF_STOCK' | 'PAYMENT_FAILED' | 'TIMEOUT';
+export type CancelReason = 'OUT_OF_STOCK' | 'PAYMENT_FAILED' | 'TIMEOUT' | 'CANCELLED_BY_CUSTOMER';
 
 export interface Product {
   id: string;

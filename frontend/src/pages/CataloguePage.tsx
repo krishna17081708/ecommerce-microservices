@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { listMyOrders, listProducts, placeOrder } from '../api/concord';
 import type { Order, Product } from '../api/types';
 import { useSession } from '../auth/AuthContext';
+import { useWallet } from '../auth/WalletContext';
 import { Chronograph } from '../components/Chronograph';
 import { Problem } from '../components/Problem';
 import { ProductPhoto } from '../components/ProductPhoto';
@@ -17,6 +18,7 @@ const MAX_PER_LINE = 100; // the Order API's limit per line
 export function CataloguePage() {
   const { token } = useSession();
   const navigate = useNavigate();
+  const walletOpening = useWallet().state.status === 'opening';
   const products = useLoad((signal) => listProducts(signal).then((r) => r.data), []);
   const lastOrder = useLoad(
     (signal) => listMyOrders(token, 1, signal).then((r) => r.data[0] ?? null),
@@ -122,10 +124,14 @@ export function CataloguePage() {
           </p>
         )}
         {orderError && <Problem error={orderError} context="order" />}
-        <button type="button" className="button button--primary button--wide" disabled={lines.length === 0 || placing} onClick={submit}>
-          {placing ? 'Placing order…' : 'Place order'}
+        <button type="button" className="button button--primary button--wide" disabled={lines.length === 0 || placing || walletOpening} onClick={submit}>
+          {placing ? 'Placing order…' : walletOpening ? 'Opening your wallet…' : 'Place order'}
         </button>
-        <p className="slip__note">Accepted at once as pending; stock and payment decide it within seconds.</p>
+        <p className="slip__note">
+          {walletOpening
+            ? 'Your new account’s wallet is being opened by the Payment service; this takes a moment after sign-up.'
+            : 'Accepted at once as pending; stock and payment decide it within seconds.'}
+        </p>
 
         <LastOrder order={lastOrder.data} />
       </aside>

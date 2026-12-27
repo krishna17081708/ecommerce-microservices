@@ -71,6 +71,18 @@ public class OrderController {
                 .orElseThrow(() -> new OrderNotFoundException(orderId));
     }
 
+    /**
+     * {@code POST /orders/{id}/cancel} (M8.5): cancels the caller's own order while it is PENDING. 200 with the
+     * order (also when it was already cancelled by them), 404 for an unknown or someone else's order, 409 once the
+     * order is final.
+     */
+    @PostMapping("/{orderId}/cancel")
+    public OrderResponse cancel(@RequestHeader(CUSTOMER_HEADER) String customerId, @PathVariable String orderId) {
+        return orderService.cancelForCustomer(orderId, requireCustomer(customerId))
+                .map(OrderResponse::from)
+                .orElseThrow(() -> new OrderNotFoundException(orderId));
+    }
+
     private static String requireCustomer(String customerId) {
         if (customerId.isBlank() || customerId.length() > 64) {
             throw new IllegalArgumentException(CUSTOMER_HEADER + " must be 1-64 characters");

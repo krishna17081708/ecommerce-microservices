@@ -31,18 +31,19 @@ import java.util.Set;
 /** Tools for the M4 "replay every event twice" proof: copy topics, wait for consumers to catch up, snapshot the DBs. */
 final class EventReplay {
 
-    static final List<String> TOPICS = List.of(Topics.ORDER_EVENTS, Topics.INVENTORY_EVENTS, Topics.PAYMENT_EVENTS);
+    static final List<String> TOPICS = List.of(Topics.ORDER_EVENTS, Topics.INVENTORY_EVENTS, Topics.PAYMENT_EVENTS,
+            Topics.AUTH_EVENTS);
 
     /** Which consumer group reads which topics, and which event types it actually handles (decision D5). */
     static final Map<String, List<String>> GROUP_TOPICS = Map.of(
             "order-service", List.of(Topics.INVENTORY_EVENTS, Topics.PAYMENT_EVENTS),
             "inventory-service", List.of(Topics.ORDER_EVENTS),
-            "payment-service", List.of(Topics.INVENTORY_EVENTS, Topics.ORDER_EVENTS),
+            "payment-service", List.of(Topics.INVENTORY_EVENTS, Topics.ORDER_EVENTS, Topics.AUTH_EVENTS),
             "notification-service", List.of(Topics.ORDER_EVENTS));
     static final Map<String, Set<String>> HANDLED = Map.of(
             "order_db", Set.of(EventTypes.STOCK_REJECTED, EventTypes.PAYMENT_FAILED, EventTypes.PAYMENT_SUCCEEDED),
             "inventory_db", Set.of(EventTypes.ORDER_CREATED, EventTypes.ORDER_CONFIRMED, EventTypes.ORDER_CANCELLED),
-            "payment_db", Set.of(EventTypes.STOCK_RESERVED, EventTypes.ORDER_CANCELLED),
+            "payment_db", Set.of(EventTypes.STOCK_RESERVED, EventTypes.ORDER_CANCELLED, EventTypes.USER_REGISTERED),
             "notification_db", Set.of(EventTypes.ORDER_CONFIRMED, EventTypes.ORDER_CANCELLED));
 
     private final ConcordStack stack;
@@ -51,7 +52,7 @@ final class EventReplay {
         this.stack = stack;
     }
 
-    /** Every record currently in the three topics, with key, value and headers. */
+    /** Every record currently in the event topics, with key, value and headers. */
     List<ConsumerRecord<String, String>> readEverything() {
         Properties props = new Properties();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, stack.kafka.getBootstrapServers());
@@ -146,7 +147,7 @@ final class EventReplay {
 
     private long unpublishedOutboxRows() throws Exception {
         long total = 0;
-        for (String db : List.of("order_db", "inventory_db", "payment_db")) {
+        for (String db : List.of("order_db", "inventory_db", "payment_db", "auth_db")) {
             total += singleLong("SELECT COUNT(*) FROM " + db + ".outbox WHERE published_at IS NULL");
         }
         return total;

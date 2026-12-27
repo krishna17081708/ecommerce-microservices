@@ -48,6 +48,8 @@ public class NotificationService {
             case OUT_OF_STOCK -> "an item is out of stock. Nothing was charged.";
             case PAYMENT_FAILED -> "the payment did not go through. Nothing was charged.";
             case TIMEOUT -> "it could not be completed in time. Any amount charged will be refunded.";
+            // M8.5: the customer may cancel after Payment charged but before Order heard back, so no "nothing charged"
+            case CANCELLED_BY_CUSTOMER -> "you cancelled it. Any amount charged will be refunded.";
         };
         return notify(event, event.payload().customerId(), NotificationType.ORDER_CANCELLED,
                 "Your order " + shortId(event) + " was cancelled: " + why);

@@ -807,6 +807,28 @@
   margin-top: var(--space-4);
 }
 
+/* M8.5: cancel while pending, under the summary */
+.cancel {
+  margin-top: var(--space-5);
+}
+
+.cancel__ask {
+  border-top: var(--hairline);
+  padding-top: var(--space-3);
+  max-width: 58ch;
+}
+
+.cancel__question {
+  color: var(--ink);
+}
+
+.cancel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
 .order__timing {
   margin-top: var(--space-2);
   color: var(--ink-3);

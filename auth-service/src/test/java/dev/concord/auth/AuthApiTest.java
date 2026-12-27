@@ -29,7 +29,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = "spring.datasource.password=unused-replaced-by-testcontainers")
+@TestPropertySource(properties = {
+        "spring.datasource.password=unused-replaced-by-testcontainers",
+        // the outbox rows are checked in the database; nothing is published (no Kafka in this test)
+        "concord.outbox.scheduler-enabled=false"
+})
 class AuthApiTest {
 
     @Autowired WebApplicationContext context;
@@ -129,6 +133,48 @@ class AuthApiTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
                 .get("accessToken").asString();
         assertThat(SignedJWT.parse(token).getJWTClaimsSet().getSubject()).isEqualTo("cust-alice");
+    }
+
+    @Test
+    void signUp_writesExactlyOneUserRegistered_inTheSameTransaction_keyedByTheUserId() throws Exception {
+        String email = unique("wallet") + "@example.com";
+        String userId = json.readTree(mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Correlation-Id", "m85-signup-1")
+                        .content(body(email, "correct horse")))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString()).get("userId").asString();
+
+        var rows = jdbc.queryForList("SELECT topic, event_type, payload FROM outbox WHERE message_key = ?", userId);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).get("topic")).isEqualTo("auth.events");
+        assertThat(rows.get(0).get("event_type")).isEqualTo("UserRegistered");
+        JsonNode event = json.readTree((String) rows.get(0).get("payload"));
+        assertThat(event.get("userId").asString()).isEqualTo(userId);
+        assertThat(event.get("payload").get("userId").asString()).isEqualTo(userId);
+        assertThat(event.get("correlationId").asString()).isEqualTo("m85-signup-1");
+        assertThat(event.has("orderId")).isFalse();                       // an account event, not an order event
+        assertThat((String) rows.get(0).get("payload")).doesNotContain(email); // no personal data leaves Auth
+    }
+
+    @Test
+    void failedSignUp_writesNoEvent() throws Exception {
+        String email = unique("twice") + "@example.com";
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON).content(body(email, "password-1")))
+                .andExpect(status().isCreated());
+        long before = jdbc.queryForObject("SELECT COUNT(*) FROM outbox", Long.class);
+
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON).content(body(email, "password-2")))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON).content(body("not-an-email", "password-1")))
+                .andExpect(status().isBadRequest());
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM outbox", Long.class)).isEqualTo(before);
+    }
+
+    @Test
+    void demoUsers_publishNoEvent_becauseTheirWalletsAreSeededInPayment() {
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM outbox WHERE message_key IN ('cust-alice', 'cust-bob', "
+                + "'cust-broke')", Long.class)).isZero();
     }
 
     private static String unique(String prefix) {

@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -46,8 +47,11 @@ public class AuthController {
 
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
-    public SignUpResponse signUp(@Valid @RequestBody SignUpRequest request) {
-        User user = accounts.signUp(request.email(), request.password());
+    public SignUpResponse signUp(@Valid @RequestBody SignUpRequest request,
+                                 @RequestHeader(value = "X-Correlation-Id", required = false) String correlationId) {
+        // The gateway sets a safe id; anything else (a direct call with junk) is dropped rather than logged.
+        String safeId = correlationId != null && correlationId.matches("[A-Za-z0-9._-]{1,64}") ? correlationId : null;
+        User user = accounts.signUp(request.email(), request.password(), safeId);
         return new SignUpResponse(user.getId(), user.getEmail());
     }
 

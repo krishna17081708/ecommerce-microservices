@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import { getOrder, listMyNotifications } from '../api/concord';
 import type { Notification, Order } from '../api/types';
@@ -24,6 +24,15 @@ export interface OrderWatch {
   retrying: boolean;
 }
 
+export interface OrderWatchControls extends OrderWatch {
+  /**
+   * Show an order the page got from another call (the cancel response) at once, instead of waiting for
+   * the next poll. Polling keeps running and records the settle time, the wallet refresh and the
+   * notification exactly as for any other final status.
+   */
+  applyOrder: (order: Order) => void;
+}
+
 const NOTIFICATION_ATTEMPTS = 15;
 
 export function pollDelayMs(sinceStartMs: number): number {
@@ -32,7 +41,7 @@ export function pollDelayMs(sinceStartMs: number): number {
   return 2000;
 }
 
-export function useOrderWatch(token: string, orderId: string, onSettled?: (order: Order) => void): OrderWatch {
+export function useOrderWatch(token: string, orderId: string, onSettled?: (order: Order) => void): OrderWatchControls {
   const [state, setState] = useState<OrderWatch>(() => ({
     order: null,
     timeline: getTimeline(orderId),
@@ -103,5 +112,18 @@ export function useOrderWatch(token: string, orderId: string, onSettled?: (order
     };
   }, [token, orderId]);
 
-  return state;
+  const applyOrder = useCallback(
+    (order: Order) => {
+      if (order.orderId !== orderId) return;
+      // Record the settle time now, as pollOrder would: otherwise the dial would stop at the placing time (0.0 s).
+      let timeline = getTimeline(orderId);
+      if (isFinal(order) && timeline.placedAt && !timeline.settledAt) {
+        timeline = updateTimeline(orderId, { settledAt: Date.now() });
+      }
+      setState((s) => ({ ...s, order, timeline, error: null, retrying: false }));
+    },
+    [orderId],
+  );
+
+  return { ...state, applyOrder };
 }

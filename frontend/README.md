@@ -21,7 +21,8 @@ VITE_API_BASE_URL=http://localhost:8088
 ```
 
 Demo users: `alice@concord.test`, `bob@concord.test`, `broke@concord.test` (empty wallet), password
-`concord-demo-123`. New sign-ups have no wallet yet, so their orders end `CANCELLED / PAYMENT_FAILED`.
+`concord-demo-123`. Since M8.5 a new sign-up gets a ₹5,000 demo wallet a moment after sign-up (the top bar shows "Opening wallet…" until
+it exists), and a pending order can be cancelled from its order page.
 
 ## Check
 

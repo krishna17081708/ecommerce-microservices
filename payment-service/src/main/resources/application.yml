@@ -31,9 +31,14 @@ spring:
         isolation.level: read_committed
     listener:
       ack-mode: record                 # commit the offset after each record is fully processed
-      concurrency: 3                   # threads for the listener (6 partitions across 2 topics)
+      concurrency: 3                   # threads for the listener (9 partitions across 3 topics)
 
 concord:
+  payment:
+    # M8.5: every new sign-up gets a simulated demo wallet (UserRegistered from Auth). Demo users keep their seed.
+    welcome-wallet:
+      balance: 5000.00
+      currency: INR
   outbox:
     batch-size: 100
     send-timeout: 10s

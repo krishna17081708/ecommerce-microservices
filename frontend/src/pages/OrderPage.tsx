@@ -1,6 +1,7 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ApiError } from '../api/client';
+import { cancelOrder } from '../api/concord';
 import type { Order } from '../api/types';
 import { useSession } from '../auth/AuthContext';
 import { useWallet } from '../auth/WalletContext';
@@ -27,7 +28,7 @@ export function OrderPage() {
   const onSettled = useCallback(() => refreshWallet(), [refreshWallet]);
   const watch = useOrderWatch(token, orderId, onSettled);
   const narrow = useMediaQuery('(max-width: 960px)');
-  const { order, timeline, evidence, error, retrying } = watch;
+  const { order, timeline, evidence, error, retrying, applyOrder } = watch;
 
   useEffect(() => {
     if (order && order.status !== 'PENDING') markSeen(order.orderId);
@@ -95,6 +96,7 @@ export function OrderPage() {
           {order.cancelReason && <p className="order__reason">{reasonText(order.cancelReason)}</p>}
           <p className="order__summary">{summarize(order, walletForSummary)}</p>
           {narrow && chrono}
+          {!final && <CancelControl token={token} orderId={order.orderId} onCancelled={applyOrder} />}
           {!narrow && placedHere && final && settledMs !== undefined && (
             <p className="order__timing num">
               Settled {formatElapsed(settledMs)} after you pressed Place order.
@@ -142,6 +144,61 @@ export function OrderPage() {
         <OrderLines order={order} />
 
       </aside>
+    </div>
+  );
+}
+
+/**
+ * M8.5: cancel while PENDING. Two steps (Cancel order → Yes, cancel / Keep it) so a stray click on a
+ * page that changes under the pointer cannot cancel. The race with the saga is real: the order may be
+ * confirmed between the click and the request. The backend decides (409); we say so plainly.
+ */
+function CancelControl({ token, orderId, onCancelled }: { token: string; orderId: string; onCancelled: (o: Order) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  const confirmCancel = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { data } = await cancelOrder(token, orderId);
+      onCancelled(data);
+    } catch (e) {
+      setError(e as Error);
+      setBusy(false);
+    }
+  };
+
+  const tooLate = error instanceof ApiError && error.status === 409;
+  const decidedAs = tooLate && typeof error.body?.orderStatus === 'string' ? error.body.orderStatus.toLowerCase() : null;
+
+  return (
+    <div className="cancel">
+      {!asking ? (
+        <button type="button" className="button" onClick={() => setAsking(true)}>
+          Cancel order
+        </button>
+      ) : (
+        <div className="cancel__ask" role="group" aria-label="Cancel this order?">
+          <p className="cancel__question">Cancel this order? Any stock held is put back and any charge refunded.</p>
+          <div className="cancel__actions">
+            <button type="button" className="button button--danger" onClick={confirmCancel} disabled={busy}>
+              {busy ? 'Cancelling…' : 'Yes, cancel'}
+            </button>
+            <button type="button" className="button" onClick={() => setAsking(false)} disabled={busy}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      )}
+      {tooLate ? (
+        <p className="notice" role="status">
+          Too late: the services had already {decidedAs ? `${decidedAs} it` : 'decided it'}. The page shows the result in a moment.
+        </p>
+      ) : (
+        error && <Problem error={error} context="order" />
+      )}
     </div>
   );
 }

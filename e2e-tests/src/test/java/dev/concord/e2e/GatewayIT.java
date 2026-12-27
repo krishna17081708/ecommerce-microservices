@@ -132,24 +132,33 @@ class GatewayIT {
     }
 
     /**
-     * A brand-new account works for everything except paying: there is no wallet for it yet (only the demo users have
-     * one), so its order is cancelled with PAYMENT_FAILED / UNKNOWN_CUSTOMER. Documented limitation of M7.
+     * M8.5: a brand-new account gets its own wallet. Sign-up publishes UserRegistered through Auth's outbox; Payment
+     * opens the wallet with the welcome balance (it arrives a moment later: eventual consistency), and the first
+     * order is paid from it. Until M8.5 this order was cancelled with PAYMENT_FAILED / UNKNOWN_CUSTOMER.
      */
     @Test
     @Order(4)
-    void newAccount_canSignUpLogInAndOrder_butHasNoWalletYet() throws Exception {
+    void newAccount_getsAWelcomeWallet_andItsFirstOrderIsConfirmed() throws Exception {
         String email = "new-" + UUID.randomUUID().toString().substring(0, 8) + "@example.com";
+        long signedUpAt = System.currentTimeMillis();
         assertThat(call("POST", "/api/auth/signup", null,
                 "{\"email\":\"" + email + "\",\"password\":\"long-enough-1\"}").statusCode()).isEqualTo(201);
         String token = logIn(email, "long-enough-1");
         assertThat(body(call("GET", "/api/orders", token, null)).size()).isZero();
-        assertThat(call("GET", "/api/wallet", token, null).statusCode()).isEqualTo(404);
+
+        JsonNode wallet = awaitWallet(token);
+        long walletAfterMs = System.currentTimeMillis() - signedUpAt;
+        assertThat(wallet.get("balance").decimalValue()).isEqualByComparingTo(ConsistencyChecker.WELCOME_BALANCE);
 
         String orderId = body(call("POST", "/api/orders", token,
                 "{\"items\":[{\"productId\":\"mug-concord\",\"quantity\":1}]}")).get("orderId").asString();
         JsonNode order = awaitFinal(token, orderId);
-        assertThat(order.get("status").asString()).isEqualTo("CANCELLED");
-        assertThat(order.get("cancelReason").asString()).isEqualTo("PAYMENT_FAILED");
+        assertThat(order.get("status").asString()).isEqualTo("CONFIRMED");
+        assertThat(body(call("GET", "/api/wallet", token, null)).get("balance").decimalValue())
+                .isEqualByComparingTo(ConsistencyChecker.WELCOME_BALANCE.subtract(new BigDecimal("349.00")));
+        awaitNotification(token, orderId);
+        System.out.println("[e2e] new account: wallet " + wallet.get("balance").asString() + " visible "
+                + walletAfterMs + " ms after sign-up; first order CONFIRMED, wallet -349.00");
     }
 
     /** The gateway keeps a burst per user: 100 requests at once from one token → some 429, none reach a service. */
@@ -198,7 +207,98 @@ class GatewayIT {
         }
     }
 
+    /**
+     * M8.5: the customer cancels while the order is still PENDING. Payment is stopped so the order cannot finish
+     * first (normally PENDING lasts about a second). The cancel reuses OrderCancelled: Inventory releases the stock
+     * at once, and Payment, once back, either refunds or never charges. Either way the wallet ends where it began.
+     */
+    @Test
+    @Order(7)
+    void cancelWhilePending_releasesStock_andTheWalletEndsUnchanged() throws Exception {
+        String alice = logIn("alice@concord.test");
+        String bob = logIn("bob@concord.test");
+        BigDecimal walletBefore = body(call("GET", "/api/wallet", alice, null)).get("balance").decimalValue();
+        int stockBefore = body(call("GET", "/api/products/mug-concord", null, null)).get("available").asInt();
+
+        stack.kill("payment-service");
+        String orderId;
+        try {
+            orderId = body(call("POST", "/api/orders", alice,
+                    "{\"items\":[{\"productId\":\"mug-concord\",\"quantity\":2}]}")).get("orderId").asString();
+            awaitStock(stockBefore - 2); // Inventory reserved it; the order waits for a payment that can't happen
+
+            assertThat(call("POST", "/api/orders/" + orderId + "/cancel", bob, null).statusCode())
+                    .as("someone else's order").isEqualTo(404);
+            HttpResponse<String> cancelled = call("POST", "/api/orders/" + orderId + "/cancel", alice, null);
+            JsonNode order = body(cancelled);
+            assertThat(order.get("status").asString()).isEqualTo("CANCELLED");
+            assertThat(order.get("cancelReason").asString()).isEqualTo("CANCELLED_BY_CUSTOMER");
+            assertThat(call("POST", "/api/orders/" + orderId + "/cancel", alice, null).statusCode())
+                    .as("a repeated click").isEqualTo(200);
+            awaitStock(stockBefore); // released while Payment is still down
+        } finally {
+            stack.restart("payment-service", stack.paymentPort);
+        }
+
+        checker.assertConsistent(); // waits until Payment has caught up on everything it missed
+        assertThat(body(call("GET", "/api/wallet", alice, null)).get("balance").decimalValue())
+                .isEqualByComparingTo(walletBefore);
+        String payment = paymentStatus(orderId);
+        assertThat(payment).isIn("CANCELLED_BEFORE_CHARGE", "REFUNDED");
+        assertThat(awaitNotification(alice, orderId).get("type").asString()).isEqualTo("ORDER_CANCELLED");
+        System.out.println("[e2e] cancel while pending: order " + orderId + " CANCELLED_BY_CUSTOMER, stock back to "
+                + stockBefore + ", payment " + payment + ", wallet unchanged at " + walletBefore);
+    }
+
+    /** Once the saga has finished, cancelling is refused with 409 and changes nothing. */
+    @Test
+    @Order(8)
+    void cancellingAConfirmedOrder_is409() throws Exception {
+        String alice = logIn("alice@concord.test");
+        String orderId = body(call("POST", "/api/orders", alice,
+                "{\"items\":[{\"productId\":\"cap-black\",\"quantity\":1}]}")).get("orderId").asString();
+        assertThat(awaitFinal(alice, orderId).get("status").asString()).isEqualTo("CONFIRMED");
+        awaitNotification(alice, orderId);
+
+        HttpResponse<String> r = call("POST", "/api/orders/" + orderId + "/cancel", alice, null);
+        assertThat(r.statusCode()).isEqualTo(409);
+        assertThat(json.readTree(r.body()).get("orderStatus").asString()).isEqualTo("CONFIRMED");
+        assertThat(body(call("GET", "/api/orders/" + orderId, alice, null)).get("status").asString())
+                .isEqualTo("CONFIRMED");
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    private static JsonNode awaitWallet(String token) throws Exception {
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (true) {
+            HttpResponse<String> r = call("GET", "/api/wallet", token, null);
+            if (r.statusCode() == 200) {
+                return json.readTree(r.body());
+            }
+            assertThat(r.statusCode()).as("wallet not there yet").isEqualTo(404);
+            assertThat(System.currentTimeMillis()).as("wallet opened").isLessThan(deadline);
+            Thread.sleep(100);
+        }
+    }
+
+    private static void awaitStock(int expected) throws Exception {
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (body(call("GET", "/api/products/mug-concord", null, null)).get("available").asInt() != expected) {
+            assertThat(System.currentTimeMillis()).as("mug stock reaches " + expected).isLessThan(deadline);
+            Thread.sleep(200);
+        }
+    }
+
+    private static String paymentStatus(String orderId) throws Exception {
+        try (Connection c = stack.rootConnection();
+             PreparedStatement st = c.prepareStatement("SELECT status FROM payment_db.payments WHERE order_id = ?")) {
+            st.setString(1, orderId);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
 
     private static String logIn(String email) throws Exception {
         return logIn(email, DEMO_PASSWORD);

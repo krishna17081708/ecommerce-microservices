@@ -87,9 +87,11 @@ final class ConcordStack implements AutoCloseable {
                     new NewTopic(Topics.ORDER_EVENTS, 3, (short) 1),
                     new NewTopic(Topics.INVENTORY_EVENTS, 3, (short) 1),
                     new NewTopic(Topics.PAYMENT_EVENTS, 3, (short) 1),
+                    new NewTopic(Topics.AUTH_EVENTS, 3, (short) 1),
                     new NewTopic(Topics.ORDER_EVENTS + ".DLT", 3, (short) 1),
                     new NewTopic(Topics.INVENTORY_EVENTS + ".DLT", 3, (short) 1),
-                    new NewTopic(Topics.PAYMENT_EVENTS + ".DLT", 3, (short) 1))).all().get();
+                    new NewTopic(Topics.PAYMENT_EVENTS + ".DLT", 3, (short) 1),
+                    new NewTopic(Topics.AUTH_EVENTS + ".DLT", 3, (short) 1))).all().get();
         }
     }
 
@@ -148,6 +150,7 @@ final class ConcordStack implements AutoCloseable {
 
     /** Starts a killed service again with the same settings and waits until it is healthy. */
     void restart(String service, int port) throws Exception {
+        awaitPortFree(port);
         launch(service);
         awaitHealthy(port);
     }
@@ -157,6 +160,7 @@ final class ConcordStack implements AutoCloseable {
      * --concord.outbox.scheduler-enabled=false}); a later {@link #restart(String, int)} uses the original settings.
      */
     void restartWith(String service, int port, String... overrides) throws Exception {
+        awaitPortFree(port);
         launch(service, overrides);
         awaitHealthy(port);
     }
@@ -165,6 +169,24 @@ final class ConcordStack implements AutoCloseable {
     Connection rootConnection() throws SQLException {
         return DriverManager.getConnection(
                 "jdbc:mysql://" + mysql.getHost() + ":" + mysql.getMappedPort(3306) + "/", "root", mysql.getPassword());
+    }
+
+    /**
+     * On Windows a killed process's listening port is not always free the moment {@code waitFor()} returns, and the
+     * restarted service then fails with "Port … already in use" (seen once in M8.5). Wait until we can bind it.
+     */
+    private static void awaitPortFree(int port) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (true) {
+            try (ServerSocket probe = new ServerSocket(port)) {
+                return;
+            } catch (IOException stillHeld) {
+                if (System.currentTimeMillis() > deadline) {
+                    throw new IllegalStateException("Port " + port + " still in use 30 s after the service was killed");
+                }
+                Thread.sleep(250);
+            }
+        }
     }
 
     private void awaitHealthy(int port) throws Exception {

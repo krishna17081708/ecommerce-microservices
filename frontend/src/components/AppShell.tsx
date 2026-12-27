@@ -27,7 +27,8 @@ export function AppShell() {
 
   let walletText: string;
   if (state.status === 'ready') walletText = formatMoney(state.wallet.balance, state.wallet.currency);
-  else if (state.status === 'none') walletText = 'No wallet yet';
+  else if (state.status === 'opening') walletText = 'Opening wallet…';
+  else if (state.status === 'none') walletText = 'No wallet';
   else if (state.status === 'error') walletText = 'Unavailable';
   else walletText = '…';
 

@@ -15,6 +15,8 @@ public final class EventTypes {
     public static final String PAYMENT_FAILED = "PaymentFailed";
     public static final String PAYMENT_REFUNDED = "PaymentRefunded";
 
+    public static final String USER_REGISTERED = "UserRegistered";
+
     /** Kafka header that carries the event type, so a consumer can skip events it doesn't handle without parsing. */
     public static final String HEADER = "eventType";
 

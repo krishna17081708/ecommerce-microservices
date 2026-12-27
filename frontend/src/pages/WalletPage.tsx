@@ -28,13 +28,24 @@ export function WalletPage() {
 
       {state.status === 'loading' && <p className="muted">Loading balance…</p>}
       {state.status === 'error' && <Problem error={state.error} onRetry={refresh} />}
+      {state.status === 'opening' && (
+        <div className="wallet-none" role="status">
+          <p className="wallet__balance display">Opening…</p>
+          <p>
+            Sign-up published a <code>UserRegistered</code> event; the Payment service opens your wallet when it reads it.
+            This usually takes well under a second.
+          </p>
+        </div>
+      )}
       {state.status === 'none' && (
         <div className="wallet-none">
-          <p className="wallet__balance display">No wallet yet</p>
+          <p className="wallet__balance display">No wallet</p>
           <p>
-            New accounts don’t get a wallet in this version (a <code>UserRegistered</code> event that opens one is planned),
-            so every order from this account ends cancelled with “payment failed”. Log in as a demo customer to see a
-            confirmed order.
+            The Payment service has no wallet for this account, so its orders end cancelled with “payment failed”. Wallets
+            are opened from the <code>UserRegistered</code> event; if Payment is down, it opens this one when it is back.{' '}
+            <button type="button" className="button button--link" onClick={refresh}>
+              Check again
+            </button>
           </p>
         </div>
       )}
@@ -71,6 +82,7 @@ function effect(o: Order): { text: string; amount: string; tone: string } {
   const amount = formatMoney(o.totalAmount, o.currency);
   if (o.status === 'CONFIRMED') return { text: 'Charged', amount: `− ${amount}`, tone: '' };
   if (o.status === 'PENDING') return { text: 'Deciding…', amount: '', tone: 'muted' };
+  if (o.cancelReason === 'CANCELLED_BY_CUSTOMER') return { text: 'Cancelled by you: refunded if it was charged', amount: 'no change', tone: 'muted' };
   if (o.cancelReason === 'TIMEOUT') return { text: 'Cancelled (timed out): refunded if it was charged', amount: 'no change', tone: 'muted' };
   if (o.cancelReason === 'PAYMENT_FAILED') return { text: 'Charge failed', amount: 'no change', tone: 'muted' };
   return { text: 'Cancelled before payment', amount: 'no change', tone: 'muted' };

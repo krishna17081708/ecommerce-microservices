@@ -1,6 +1,7 @@
 package dev.concord.order.api;
 
 import dev.concord.order.application.InvalidOrderException;
+import dev.concord.order.application.OrderNotCancellableException;
 import dev.concord.order.application.UnknownProductException;
 import dev.concord.order.catalog.CatalogUnavailableException;
 import org.slf4j.Logger;
@@ -28,6 +29,13 @@ public class ApiExceptionHandler {
     @ExceptionHandler({InvalidOrderException.class, IllegalArgumentException.class})
     ProblemDetail badRequest(RuntimeException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    @ExceptionHandler(OrderNotCancellableException.class)
+    ProblemDetail notCancellable(OrderNotCancellableException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+        problem.setProperty("orderStatus", e.getStatus().name());
+        return problem;
     }
 
     @ExceptionHandler(UnknownProductException.class)

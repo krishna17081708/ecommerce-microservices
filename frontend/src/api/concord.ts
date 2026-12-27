@@ -21,6 +21,10 @@ export const getOrder = (token: string, orderId: string, signal?: AbortSignal) =
 export const listMyOrders = (token: string, limit = 20, signal?: AbortSignal) =>
   request<Order[]>(`/api/orders?limit=${limit}`, { token, signal });
 
+/** M8.5: cancel the caller's own order while it is PENDING. 200 with the order; 409 once it is final. */
+export const cancelOrder = (token: string, orderId: string) =>
+  request<Order>(`/api/orders/${encodeURIComponent(orderId)}/cancel`, { method: 'POST', token });
+
 export const getWallet = (token: string, signal?: AbortSignal) => request<Wallet>('/api/wallet', { token, signal });
 
 export const listMyNotifications = (token: string, limit = 50, signal?: AbortSignal) =>

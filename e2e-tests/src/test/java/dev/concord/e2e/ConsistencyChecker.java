@@ -35,6 +35,8 @@ import java.util.TreeMap;
  *       order, and nothing was dead-lettered;</li>
  *   <li>(M6) every final order has exactly one notification, of the kind matching its status, for its customer; no
  *       notification for an order that isn't final.</li>
+ *   <li>(M8.5) every account created by sign-up during the test has exactly one wallet, opened with the welcome
+ *       balance; every new wallet belongs to such an account. (Rule 3 counts a new wallet's money from that balance.)</li>
  * </ol>
  *
  * <p>It reads every service's database through the test's root connection. That is only possible because all
@@ -53,13 +55,16 @@ final class ConsistencyChecker {
             "order_db", "order-service", "inventory_db", "inventory-service", "payment_db", "payment-service",
             "notification_db", "notification-service");
     /** Services that publish events (Notification only consumes, so it has no outbox). */
-    private static final List<String> OUTBOX_DBS = List.of("order_db", "inventory_db", "payment_db");
+    private static final List<String> OUTBOX_DBS = List.of("order_db", "inventory_db", "payment_db", "auth_db");
+    /** What Payment opens a signed-up user's wallet with (concord.payment.welcome-wallet.balance, M8.5). */
+    static final BigDecimal WELCOME_BALANCE = new BigDecimal("5000.00");
 
     private final ConcordStack stack;
     private final EventReplay replay;
     private final ObjectMapper json = JsonMapper.builder().build();
     private final Map<String, Integer> initialStock;
     private final Map<String, BigDecimal> initialBalance;
+    private final Set<String> initialUsers;
     private String lastSummary = "";
 
     /** Call right after the stack has started, before any order: the current stock and balances are the baseline. */
@@ -74,8 +79,11 @@ final class ConsistencyChecker {
         for (List<String> r : rows("SELECT customer_id, balance FROM payment_db.customer_balances")) {
             balances.put(r.get(0), new BigDecimal(r.get(1)));
         }
+        Set<String> users = new HashSet<>();
+        rows("SELECT id FROM auth_db.users").forEach(r -> users.add(r.get(0)));
         this.initialStock = stock;
         this.initialBalance = balances;
+        this.initialUsers = users;
     }
 
     /** Waits until settled, then fails with every violation found; returns a one-line summary when consistent. */
@@ -88,7 +96,7 @@ final class ConsistencyChecker {
         return lastSummary;
     }
 
-    /** Waits until settled, then returns every violation of the four rules (empty = consistent). */
+    /** Waits until settled, then returns every violation of the rules (empty = consistent). */
     List<String> violations() throws Exception {
         settle();
         Snapshot s = load();
@@ -98,6 +106,7 @@ final class ConsistencyChecker {
         moneyReconciles(s, v);
         eventsOnceEach(s, v);
         oneNotificationPerFinalOrder(s, v);
+        oneWalletPerNewAccount(s, v);
         lastSummary = summary(s);
         return v;
     }
@@ -178,8 +187,9 @@ final class ConsistencyChecker {
         });
         s.payments.keySet().stream().filter(id -> !s.orders.containsKey(id))
                 .forEach(id -> v.add("rule 3: payment for unknown order " + id));
-        initialBalance.forEach((customer, initial) -> {
-            BigDecimal taken = initial.subtract(s.balances.get(customer));
+        s.balances.forEach((customer, now) -> {
+            BigDecimal initial = initialBalance.getOrDefault(customer, WELCOME_BALANCE); // new wallet: welcome money
+            BigDecimal taken = initial.subtract(now);
             BigDecimal chargedToCustomer = s.payments.values().stream()
                     .filter(p -> p.status.equals("CHARGED") && p.customer.equals(customer))
                     .map(p -> p.amount).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -280,6 +290,26 @@ final class ConsistencyChecker {
                 .forEach(id -> v.add("rule 5: notification for unknown order " + id));
     }
 
+    // ------------------------------------------------------------------ rule 6 (M8.5)
+
+    private void oneWalletPerNewAccount(Snapshot s, List<String> v) {
+        Set<String> newUsers = new HashSet<>(s.users);
+        newUsers.removeAll(initialUsers);
+        newUsers.stream().filter(u -> !s.balances.containsKey(u))
+                .forEach(u -> v.add("rule 6: signed-up user " + u + " has no wallet"));
+        s.balances.keySet().stream().filter(c -> !initialBalance.containsKey(c) && !newUsers.contains(c))
+                .forEach(c -> v.add("rule 6: wallet " + c + " belongs to no account created by sign-up"));
+        // the event itself: exactly one UserRegistered per new user (two would mean sign-up published twice)
+        Map<String, Map<String, Integer>> authEvents = countByOrder(s.outbox.get("auth_db"));
+        newUsers.forEach(u -> {
+            int sent = authEvents.getOrDefault(u, Map.of()).getOrDefault(EventTypes.USER_REGISTERED, 0);
+            int expected = 1;
+            if (sent != expected) {
+                v.add("rule 6: auth_db emitted " + sent + " x UserRegistered for user " + u + ", expected " + expected);
+            }
+        });
+    }
+
     // ------------------------------------------------------------------ loading
 
     /** Consumers caught up, outboxes drained, and no order PENDING (or the timeout window plus grace has passed). */
@@ -322,6 +352,7 @@ final class ConsistencyChecker {
         for (List<String> r : rows("SELECT customer_id, balance FROM payment_db.customer_balances")) {
             s.balances.put(r.get(0), new BigDecimal(r.get(1)));
         }
+        rows("SELECT id FROM auth_db.users").forEach(r -> s.users.add(r.get(0)));
         for (String db : OUTBOX_DBS) {
             List<OutboxRow> outbox = new ArrayList<>();
             for (List<String> r : rows("SELECT event_id, message_key, event_type, published_at IS NOT NULL FROM "
@@ -412,6 +443,7 @@ final class ConsistencyChecker {
         final Map<String, Integer> available = new HashMap<>();
         final Map<String, Payment> payments = new HashMap<>();
         final Map<String, BigDecimal> balances = new HashMap<>();
+        final Set<String> users = new HashSet<>();
         final Map<String, List<OutboxRow>> outbox = new HashMap<>();
         final Map<String, Set<String>> processed = new HashMap<>();
         final Map<String, KafkaEvent> kafka = new HashMap<>();

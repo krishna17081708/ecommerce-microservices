@@ -1,5 +1,10 @@
 package dev.concord.auth.user;
 
+import dev.concord.events.EventTypes;
+import dev.concord.events.Topics;
+import dev.concord.events.UserEventEnvelope;
+import dev.concord.events.UserRegistered;
+import dev.concord.messaging.outbox.OutboxWriter;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -19,20 +24,33 @@ import java.util.UUID;
 public class AccountService {
 
     private final UserRepository users;
+    private final OutboxWriter outbox;
     private final PasswordEncoder encoder = new BCryptPasswordEncoder();
     /** Checked when the email is unknown, so "no such user" takes as long as "wrong password" (no timing leak). */
     private final String dummyHash = encoder.encode("not-a-real-password-" + UUID.randomUUID());
 
-    public AccountService(UserRepository users) {
+    public AccountService(UserRepository users, OutboxWriter outbox) {
         this.users = users;
+        this.outbox = outbox;
     }
 
+    /**
+     * Creates a customer and, in the SAME transaction, an outbox row with {@code UserRegistered} (M8.5): Payment opens
+     * a wallet when it sees it. Both commit or neither does, so there is never a user whose event was lost, nor an
+     * event for a user that doesn't exist. The wallet appears a moment later (eventual consistency).
+     */
     @Transactional
-    public User signUp(String email, String password) {
-        return create(UUID.randomUUID().toString(), email, password, Role.CUSTOMER);
+    public User signUp(String email, String password, String correlationId) {
+        User user = create(UUID.randomUUID().toString(), email, password, Role.CUSTOMER);
+        outbox.append(Topics.AUTH_EVENTS, UserEventEnvelope.of(EventTypes.USER_REGISTERED, user.getId(), correlationId,
+                new UserRegistered(user.getId())));
+        return user;
     }
 
-    /** For the demo seed: a user with a chosen id (the id of an existing demo wallet). Does nothing if present. */
+    /**
+     * For the demo seed: a user with a chosen id (the id of an existing demo wallet). Does nothing if present.
+     * Publishes no event: the demo wallets are seeded in Payment's own database.
+     */
     @Transactional
     public void ensureUser(String id, String email, String password, Role role) {
         if (!users.existsById(id) && !users.existsByEmail(normalize(email))) {

@@ -208,6 +208,19 @@ h1.display {
   margin-top: var(--space-5);
 }
 
+/* A destructive confirm (M8.5: "Yes, cancel"). Outlined in the bad colour, never filled: the primary
+   steel button stays the one strong action on a screen. */
+.button--danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.button--danger:hover:not(:disabled) {
+  background: var(--bad-wash);
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
 .button--wide {
   width: 100%;
 }

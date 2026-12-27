@@ -22,6 +22,8 @@ Status: decided on 2026-12-27. Changes after this point must update this file. U
 | D14 | Exposure (M7) | only customer endpoints routed: orders, products, `/api/wallet`, notifications, auth | internal views (`/payments`, `/reservations`, `/balances/{id}`) can't be reached from outside | an admin needs its own route later (M9) |
 | D15 | Browser session (M8) | JWT in `sessionStorage`, decoded (not verified) for `sub`/`exp`; sign-out at `exp` or on 401 | no backend change; no CSRF exposure (header, not cookie) | readable by any script on the page (XSS); an `httpOnly` cookie would need gateway changes + CSRF protection |
 | D16 | Order status updates (M8) | **polling** with backoff (0.5 s → 1 s → 2 s), `Retry-After` on 429 | no push endpoint needed; sagas settle in ~1–2 s | wasted requests, up to one interval of delay, load grows with watchers; SSE would need a Kafka-to-HTTP endpoint |
+| D18 | New-account wallet (M8.5) | Auth publishes **`UserRegistered`** (outbox, same transaction as the user row) on a new topic `auth.events`; Payment opens the wallet with a configurable welcome balance (₹5,000), guarded by its inbox **and** `INSERT IGNORE` on the primary key | sign-up can't succeed without its event; a duplicate or replay never tops a wallet up; Auth needs no call to Payment | eventual consistency: for ~1 s after sign-up the wallet doesn't exist yet (the UI shows "Opening wallet…" and waits); Auth now depends on Kafka to *publish* (not to sign up: the outbox holds the event) |
+| D19 | Customer cancel (M8.5) | `POST /orders/{id}/cancel` while PENDING reuses **`OrderCancelled`** (reason `CANCELLED_BY_CUSTOMER`) as the single compensation trigger (D6); `@Version` decides the race with `PaymentSucceeded` | no new event type, no new code in Inventory or Payment; repeat clicks are idempotent | after the click the customer can't see *whether* stock was held or money taken, only that both are undone; PENDING lasts ~1 s, so it is mostly useful when a service is slow or down |
 | D17 | Saga view (M8) | steps **derived from the final status** + reason; notification step only when found | never shows something the API can't prove | can't show when Inventory/Payment acted; a per-order event history endpoint would |
 
 Delivery guarantee: **at-least-once** end to end. The outbox may publish an event twice (crash after sending, before marking it sent), and Kafka may redeliver. Every consumer is idempotent (processed-events table), which turns at-least-once into "effectively once".
@@ -41,9 +43,13 @@ Payment      consumes  OrderCancelled      consumes StockReserved       produces
                                                                                  PaymentRefunded
 Notification consumes  OrderConfirmed
                        OrderCancelled
+
+                  auth.events (M8.5, key = user id)
+Auth         produces  UserRegistered
+Payment      consumes  UserRegistered   → opens the new user's wallet
 ```
 
-Topics: `order.events`, `inventory.events`, `payment.events`; 3 partitions each; created by `infra/kafka/create-topics.sh`, together with their dead-letter topics `<topic>.DLT` (3 partitions each, since M4).
+Topics: `order.events`, `inventory.events`, `payment.events`, and since M8.5 `auth.events`; 3 partitions each; created by `infra/kafka/create-topics.sh`, together with their dead-letter topics `<topic>.DLT` (3 partitions each, since M4).
 
 ## 3. Flows
 
@@ -98,7 +104,8 @@ Payment states: `CHARGED → REFUNDED`, `FAILED`, `CANCELLED_BEFORE_CHARGE`.
 
 ## 5. Event catalogue
 
-Every event is a JSON message with this envelope; the Kafka message key is `orderId`.
+Every saga event is a JSON message with this envelope; the Kafka message key is `orderId`. Account events (M8.5,
+`auth.events`) use the same envelope with `userId` in place of `orderId`, and the user id as the key.
 
 | Field | Meaning |
 |---|---|
@@ -114,13 +121,14 @@ Every event is a JSON message with this envelope; the Kafka message key is `orde
 |---|---|---|
 | `OrderCreated` | Order | customerId, items[productId, quantity, unitPrice], totalAmount, currency |
 | `OrderConfirmed` | Order | customerId, totalAmount |
-| `OrderCancelled` | Order | customerId, reason (`OUT_OF_STOCK`, `PAYMENT_FAILED`, `TIMEOUT`) |
+| `OrderCancelled` | Order | customerId, reason (`OUT_OF_STOCK`, `PAYMENT_FAILED`, `TIMEOUT`, `CANCELLED_BY_CUSTOMER` since M8.5) |
 | `StockReserved` | Inventory | customerId, totalAmount, currency |
 | `StockRejected` | Inventory | reason, items that were short |
 | `StockReleased` | Inventory | items[productId, quantity] released |
 | `PaymentSucceeded` | Payment | paymentId, amount |
 | `PaymentFailed` | Payment | reason (`INSUFFICIENT_FUNDS`, `UNKNOWN_CUSTOMER`) |
 | `PaymentRefunded` | Payment | paymentId, amount |
+| `UserRegistered` (M8.5) | Auth | userId (no e-mail: Payment doesn't need it) |
 
 `StockReserved` carries the amount so Payment needs nothing from Order's database.
 
@@ -193,6 +201,8 @@ users(id VARCHAR(64) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), 
 3. Money: sum of `CHARGED` payments = sum of `CONFIRMED` order totals; every cancelled order that was charged is `REFUNDED`.
 4. No `eventId` is processed twice by the same service.
 5. (M6) Every final order has exactly one notification, matching its status, for its customer.
+6. (M8.5) Every account created by sign-up has exactly one wallet and exactly one `UserRegistered`; every new wallet
+   belongs to such an account, and its money is counted from the welcome balance in rule 3.
 
 Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the stricter per-order ones, are in §11.
 
@@ -324,4 +334,27 @@ Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the
   initial-letter plate.
 - **Not done yet:** both the gateway and the Order service add `X-Correlation-Id` to responses, so browsers see a
   duplicated value (the client keeps the first); no refresh tokens or server-side log-out; new accounts still have no
-  wallet; no admin screens (M9).
+  wallet (fixed in M8.5); no admin screens (M9).
+
+## 15. Changes in M8.5
+
+- **Welcome wallet (D18).** `AccountService.signUp` saves the user and appends `UserRegistered` to Auth's new outbox
+  (`V2__outbox.sql`) in one transaction; Auth now runs the shared outbox poller and publishes to `auth.events`.
+  Payment also listens to `auth.events`; `WalletService` checks its inbox, then
+  `INSERT IGNORE INTO customer_balances` with `concord.payment.welcome-wallet.balance` (₹5,000 INR, simulated). An
+  existing wallet is never changed. Demo users publish nothing: their wallets are seeded.
+- **Envelope.** `EventEnvelope` requires an `orderId`, so account events use `UserEventEnvelope` (same fields, `userId`
+  instead). `OutboxWriter` has an overload for it; the correlation-id interceptor doesn't log a user id as `orderId`.
+- **Customer cancel (D19).** `POST /orders/{id}/cancel` (routed by the existing `/api/orders/**` gateway route):
+  PENDING → CANCELLED/`CANCELLED_BY_CUSTOMER` + one `OrderCancelled` carrying the order's **original** correlation id;
+  already cancelled by the customer → 200, no second event; CONFIRMED or cancelled for another reason → 409 with
+  `orderStatus`; unknown or someone else's → 404. Up to 3 attempts on an optimistic-lock conflict.
+- **Race with payment.** Cancel wins → the late `PaymentSucceeded` is ignored and Payment refunds it (existing M4
+  logic). Payment wins → the cancel retries, reads CONFIRMED, answers 409; no `OrderCancelled` is written.
+- **Notification** text for `CANCELLED_BY_CUSTOMER`: "you cancelled it. Any amount charged will be refunded."
+- **Frontend.** Two-step "Cancel order" on a pending order (409 shown as "too late, already confirmed"); a 404 wallet
+  is read as "Opening wallet…" and retried for 10 s before it counts as "No wallet"; Place order waits meanwhile.
+- **Tests.** Auth: event written with the user, none for failed sign-ups or demo users. Payment `WalletTest`: welcome
+  balance, duplicates, existing wallet untouched, concurrent copies, through Kafka. Order `OrderCancelTest`: 7 cases
+  including both sides of the version race. e2e: rule 6, new account confirmed, cancel with Payment down, 409 after
+  confirm. The e2e harness now waits for a killed service's port to be free before restarting it.

@@ -124,7 +124,7 @@ export function LoginPage() {
             )}
           </div>
           {mode === 'signup' && (
-            <p className="field__hint">New accounts have no wallet yet, so their orders end cancelled (payment failed). That is a known limit of this version.</p>
+            <p className="field__hint">New accounts start with a ₹5,000 demo wallet (simulated money). The Payment service opens it a moment after sign-up.</p>
           )}
           {error && <Problem error={error} context="auth" />}
           {created && error && <p className="field__hint">The account was created; try logging in.</p>}

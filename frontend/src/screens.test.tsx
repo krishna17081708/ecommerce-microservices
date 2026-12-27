@@ -130,16 +130,67 @@ describe('order page', () => {
     expect(await screen.findByText(/ORDER_CONFIRMED: “Your order is confirmed”/, {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
-  it('explains a cancelled order of a new account without a wallet', async () => {
-    signInForTest('new@concord.test', { sub: 'user-123' });
-    const id = 'aaaaaaaa-0000-0000-0000-000000000001';
-    installFakeApi()
-      .on(`GET /api/orders/${id}`, { body: order({ orderId: id, status: 'CANCELLED', cancelReason: 'PAYMENT_FAILED' }) })
+  it('a pending order can be cancelled in two steps; the page shows it at once', async () => {
+    signInForTest();
+    const id = '7f3c9a2e-41b0-4d8e-9c55-0e2a8f61d4b7';
+    let cancelled = false;
+    const api = installFakeApi()
+      .on(`GET /api/orders/${id}`, () => ({ body: order(cancelled ? { status: 'CANCELLED', cancelReason: 'CANCELLED_BY_CUSTOMER' } : {}) }))
+      .on(`POST /api/orders/${id}/cancel`, () => {
+        cancelled = true;
+        return { body: order({ status: 'CANCELLED', cancelReason: 'CANCELLED_BY_CUSTOMER' }) };
+      })
       .on('GET /api/notifications?limit=20', { body: [] })
-      .on('GET /api/wallet', { status: 404, body: { title: 'Not Found', detail: 'No balance for user-123' } });
+      .on('GET /api/wallet', { body: { customerId: 'cust-alice', balance: 47006, currency: 'INR' } });
     renderAt(`/orders/${id}`);
-    expect(await screen.findByText(/no wallet yet/)).toBeInTheDocument();
-    expect(screen.getByText('Stock reserved, then released')).toBeInTheDocument();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    expect(api.calls.some((c) => c.method === 'POST')).toBe(false); // the first click only asks
+    await user.click(screen.getByRole('button', { name: 'Yes, cancel' }));
+
+    expect(await screen.findByRole('heading', { name: /Order status: Cancelled/ })).toBeInTheDocument();
+    expect(screen.getByText('cancelled by you')).toBeInTheDocument();
+    expect(screen.getByText('Refunded if it was charged')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel order' })).not.toBeInTheDocument();
+    expect(api.calls.filter((c) => c.method === 'POST' && c.path === `/api/orders/${id}/cancel`)).toHaveLength(1);
+  });
+
+  it('cancelling too late (409) says the services already decided, without a scary error', async () => {
+    signInForTest();
+    const id = '7f3c9a2e-41b0-4d8e-9c55-0e2a8f61d4b7';
+    installFakeApi()
+      .on(`GET /api/orders/${id}`, { body: order() }) // the poll has not seen the confirmation yet
+      .on(`POST /api/orders/${id}/cancel`, {
+        status: 409,
+        body: { title: 'Conflict', status: 409, detail: 'Order is already CONFIRMED', orderStatus: 'CONFIRMED' },
+      })
+      .on('GET /api/wallet', { body: { customerId: 'cust-alice', balance: 47006, currency: 'INR' } });
+    renderAt(`/orders/${id}`);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, cancel' }));
+    expect(await screen.findByText(/Too late: the services had already confirmed it/)).toBeInTheDocument();
+  });
+
+  it('a new account’s wallet shows as opening until Payment has created it; ordering waits for it', async () => {
+    signInForTest('new@concord.test', { sub: 'user-123' });
+    let walletReads = 0;
+    installFakeApi()
+      .on('GET /api/products', { body: PRODUCTS })
+      .on('GET /api/orders?limit=1', { body: [] })
+      .on('GET /api/wallet', () =>
+        ++walletReads < 3
+          ? { status: 404, body: { title: 'Not Found', detail: 'No balance for user-123' } }
+          : { body: { customerId: 'user-123', balance: 5000, currency: 'INR' } },
+      );
+    renderAt('/');
+
+    expect(await screen.findByText('Opening wallet…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Opening your wallet…' })).toBeDisabled();
+    expect(await screen.findByText('₹5,000.00', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Place order' })).toBeInTheDocument();
   });
 
   it('someone else’s order is a 404 page, not a crash', async () => {

@@ -39,7 +39,17 @@ public class TestcontainersConfiguration {
         return new NewTopic(Topics.PAYMENT_EVENTS, 3, (short) 1);
     }
 
+    @Bean
+    NewTopic authEvents() {
+        return new NewTopic(Topics.AUTH_EVENTS, 3, (short) 1);
+    }
+
     // dead-letter topics (M4): same partition count as their source topics
+    @Bean
+    NewTopic authEventsDlt() {
+        return new NewTopic(Topics.AUTH_EVENTS + ".DLT", 3, (short) 1);
+    }
+
     @Bean
     NewTopic orderEventsDlt() {
         return new NewTopic(Topics.ORDER_EVENTS + ".DLT", 3, (short) 1);

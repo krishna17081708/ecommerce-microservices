@@ -106,6 +106,12 @@ notifications). Adjust after M2 once you know your real pace.
 - Login, product list, place order, order status (PENDING → final), my orders, wallet balance, notifications.
 - **Done when:** a full purchase works from the browser, including a cancelled one.
 
+### M8.5 — Sign-up wallets and customer cancellation (added after M8)
+- Sign-up publishes `UserRegistered`; Payment opens a welcome wallet (idempotent).
+- A customer can cancel their own order while it is PENDING, reusing `OrderCancelled` as the compensation trigger.
+- **Done when:** a brand-new account's first order is confirmed, and a pending order cancelled by its customer ends
+  with stock released and the wallet unchanged, with the consistency rules still holding.
+
 ### M9 — Frontend: admin/demo dashboard (week 9–10)
 - Stock and reservations, orders by state (stuck highlighted), dead-letter messages, consistency report, one order's
   event trace.

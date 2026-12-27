@@ -1,6 +1,7 @@
 package dev.concord.messaging.outbox;
 
 import dev.concord.events.EventEnvelope;
+import dev.concord.events.UserEventEnvelope;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,14 +25,19 @@ public class OutboxWriter {
         this.objectMapper = objectMapper;
     }
 
+    /** An order (saga) event: the Kafka key is the order id. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void append(String topic, EventEnvelope<?> envelope) {
-        String json = objectMapper.writeValueAsString(envelope);
-        repository.save(new OutboxEvent(
-                envelope.eventId().toString(),
-                topic,
-                envelope.orderId().toString(),
-                envelope.eventType(),
-                json));
+        save(topic, envelope.eventId().toString(), envelope.orderId().toString(), envelope.eventType(), envelope);
+    }
+
+    /** An account event (M8.5): the Kafka key is the user id. Same table, same publisher, same guarantees. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void append(String topic, UserEventEnvelope<?> envelope) {
+        save(topic, envelope.eventId().toString(), envelope.userId(), envelope.eventType(), envelope);
+    }
+
+    private void save(String topic, String eventId, String messageKey, String eventType, Object envelope) {
+        repository.save(new OutboxEvent(eventId, topic, messageKey, eventType, objectMapper.writeValueAsString(envelope)));
     }
 }

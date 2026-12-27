@@ -60,10 +60,13 @@ class NotificationServiceTest {
         EventEnvelope<OrderCancelled> outOfStock = cancelled(UUID.randomUUID(), "cust-n5", CancelReason.OUT_OF_STOCK);
         EventEnvelope<OrderCancelled> paymentFailed = cancelled(UUID.randomUUID(), "cust-n5", CancelReason.PAYMENT_FAILED);
         EventEnvelope<OrderCancelled> timeout = cancelled(UUID.randomUUID(), "cust-n5", CancelReason.TIMEOUT);
+        EventEnvelope<OrderCancelled> byCustomer = cancelled(UUID.randomUUID(), "cust-n5",
+                CancelReason.CANCELLED_BY_CUSTOMER);
 
         service.handleOrderCancelled(outOfStock);
         service.handleOrderCancelled(paymentFailed);
         service.handleOrderCancelled(timeout);
+        service.handleOrderCancelled(byCustomer);
 
         assertThat(onlyNotification(outOfStock.orderId()).getMessage())
                 .endsWith("was cancelled: an item is out of stock. Nothing was charged.");
@@ -73,6 +76,9 @@ class NotificationServiceTest {
         assertThat(onlyNotification(timeout.orderId()).getMessage())
                 .endsWith("was cancelled: it could not be completed in time. Any amount charged will be refunded.");
         assertThat(onlyNotification(timeout.orderId()).getType()).isEqualTo(NotificationType.ORDER_CANCELLED);
+        // M8.5: same caution as the timeout: a charge may have happened just before the cancel; it is refunded
+        assertThat(onlyNotification(byCustomer.orderId()).getMessage())
+                .endsWith("was cancelled: you cancelled it. Any amount charged will be refunded.");
     }
 
     /** M6 "done when", first layer: the same event delivered three times → one notification, two duplicates counted. */

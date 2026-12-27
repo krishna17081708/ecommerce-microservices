@@ -14,5 +14,6 @@ was built, the flow, the concepts and the trade-offs. Paste them in order: each 
 | M6 — Notification service | [M6-notification-service.md](M6-notification-service.md) | done |
 | M7 — Auth and API gateway | [M7-auth-and-gateway.md](M7-auth-and-gateway.md) | done |
 | M8 — Frontend: customer screens | [M8-frontend-customer-screens.md](M8-frontend-customer-screens.md) | done |
+| M8.5 — Sign-up wallets and customer cancellation | [M8.5-signup-wallets-and-cancellation.md](M8.5-signup-wallets-and-cancellation.md) | done |
 
 The plan for all milestones is in [../../ROADMAP.md](../../ROADMAP.md); the design is in [../design.md](../design.md).

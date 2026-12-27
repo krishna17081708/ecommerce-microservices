@@ -11,6 +11,9 @@ import { formatMoney } from './money';
  * - CANCELLED/PAYMENT_FAILED → stock was reserved, the charge failed, Inventory releases the stock
  *   when it sees OrderCancelled (compensation; this page cannot observe the release itself);
  * - CANCELLED/TIMEOUT → no answer within 2 minutes; we cannot know how far the other services got.
+ * - CANCELLED/CANCELLED_BY_CUSTOMER (M8.5) → the customer cancelled while PENDING; Inventory may or may
+ *   not have held stock yet, Payment may or may not have charged. Both undo their step on OrderCancelled,
+ *   but the order API cannot say which had happened, so both are drawn 'unknown' with honest text.
  * The notification step is proved separately, by finding the notification in GET /notifications.
  */
 export type StepState = 'done' | 'failed' | 'compensated' | 'skipped' | 'waiting' | 'unknown';
@@ -74,6 +77,11 @@ export function deriveSteps(order: Order, evidence: NotificationEvidence): SagaS
         payment = step('payment', 'Payment', 'Charge failed', 'No wallet, or not enough money in it; nothing was taken', 'failed');
         outcome = step('outcome', 'Order', 'Cancelled', 'Payment failed', 'failed');
         break;
+      case 'CANCELLED_BY_CUSTOMER':
+        stock = step('stock', 'Inventory', 'Released if it was held', 'Any stock reserved for this order is put back when Inventory sees the cancellation', 'unknown');
+        payment = step('payment', 'Payment', 'Refunded if it was charged', 'A charge that already went through is refunded; otherwise none is made', 'unknown');
+        outcome = step('outcome', 'Order', 'Cancelled', 'You cancelled it while it was still pending', 'failed');
+        break;
       default: // TIMEOUT (or a reason this UI does not know yet)
         stock = step(
           'stock',
@@ -119,12 +127,14 @@ export function summarize(order: Order, wallet: { balance: number } | 'none' | n
       return 'There was not enough stock for every line, so nothing was held and nothing was charged.';
     case 'PAYMENT_FAILED':
       if (wallet === 'none') {
-        return 'This account has no wallet yet (new sign-ups don’t get one in this version), so the charge failed and the stock was put back.';
+        return 'Payment has no wallet for this account, so the charge failed and the stock was put back.';
       }
       if (wallet && wallet.balance < order.totalAmount) {
         return `The wallet holds ${formatMoney(wallet.balance, order.currency)}, less than the ${formatMoney(order.totalAmount, order.currency)} total, so the charge failed and the stock was put back.`;
       }
       return 'The charge failed, so the order was cancelled and the stock was put back.';
+    case 'CANCELLED_BY_CUSTOMER':
+      return 'You cancelled it while it was still pending. Any stock held for it is put back and any charge is refunded.';
     default:
       return 'No final answer arrived within 2 minutes, so the order cancelled itself. Held stock is released and a late charge is refunded.';
   }
@@ -134,6 +144,7 @@ const REASONS: Record<CancelReason, string> = {
   OUT_OF_STOCK: 'out of stock',
   PAYMENT_FAILED: 'payment failed',
   TIMEOUT: 'timed out',
+  CANCELLED_BY_CUSTOMER: 'cancelled by you',
 };
 
 /** Cancel reason as words: OUT_OF_STOCK → "out of stock". */

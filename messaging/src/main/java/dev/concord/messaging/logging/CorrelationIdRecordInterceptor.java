@@ -1,5 +1,6 @@
 package dev.concord.messaging.logging;
 
+import dev.concord.events.Topics;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.listener.RecordInterceptor;
@@ -29,7 +30,10 @@ public class CorrelationIdRecordInterceptor implements RecordInterceptor<Object,
     @Override
     public ConsumerRecord<Object, Object> intercept(ConsumerRecord<Object, Object> record,
                                                     Consumer<Object, Object> consumer) {
-        LogContext.set(correlationIdOf(record.value()), record.key() == null ? null : record.key().toString());
+        // On auth.events the key is a user id, not an order id: don't log it as "order=".
+        boolean orderKeyed = !Topics.AUTH_EVENTS.equals(record.topic());
+        LogContext.set(correlationIdOf(record.value()),
+                orderKeyed && record.key() != null ? record.key().toString() : null);
         return record;
     }
 

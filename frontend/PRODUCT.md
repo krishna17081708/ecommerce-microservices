@@ -28,7 +28,7 @@ it is the most common stack a backend interviewer will recognise.
 
 Concord is an event-driven order system: an order is accepted immediately as `PENDING`, then travels through
 Inventory (reserve stock), Payment (charge a simulated wallet) and back to Order, which ends it `CONFIRMED` or
-`CANCELLED` (out of stock, payment failed, or timeout), after which Notification records a message. The frontend
+`CANCELLED` (out of stock, payment failed, timeout, or cancelled by the customer while pending, since M8.5), after which Notification records a message. The frontend
 gives that system a face: log in, browse products with live stock, place an order, watch it settle, then see the
 wallet and notifications change. Success: a full purchase, including a cancelled one, works from the browser against
 the real backend, and a viewer understands within seconds that the order is being decided asynchronously by several
@@ -59,7 +59,8 @@ saga becomes visible (each step and its outcome).
 - The order API reports only the status and cancel reason, not each saga step. The UI may only claim what the API
   can show: a step is drawn as done only when the final state proves it (e.g. CONFIRMED proves stock was reserved and
   payment succeeded; `PAYMENT_FAILED` proves stock was reserved and then released).
-- New sign-ups have no wallet yet, so their orders end `CANCELLED / PAYMENT_FAILED` (known M7 limitation).
+- New sign-ups get their wallet a moment after sign-up (M8.5, eventual consistency): the UI says "Opening wallet…"
+  and holds Place order until it exists.
 - Money is INR with two decimals; there are five demo products; quantities 1–100, at most 50 lines per order.
 
 ## Brand Commitments
