@@ -1,4 +1,4 @@
-package dev.concord.order.outbox;
+package dev.concord.messaging.outbox;
 
 public class OutboxPublishException extends RuntimeException {
 

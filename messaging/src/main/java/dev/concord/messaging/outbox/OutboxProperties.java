@@ -1,4 +1,4 @@
-package dev.concord.order.outbox;
+package dev.concord.messaging.outbox;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;

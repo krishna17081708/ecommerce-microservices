@@ -7,6 +7,7 @@ was built, the flow, the concepts and the trade-offs. Paste them in order: each 
 |---|---|---|
 | M0 — Design and setup | [M0-design-and-setup.md](M0-design-and-setup.md) | done |
 | M1 — Order service and transactional outbox | [M1-order-service-and-outbox.md](M1-order-service-and-outbox.md) | done |
-| M2 — Inventory service | written when M2 is finished | next |
+| M2 — Inventory service and stock reservation | [M2-inventory-service.md](M2-inventory-service.md) | done |
+| M3 — Payment service and full saga | written when M3 is finished | next |
 
 The plan for all milestones is in [../../ROADMAP.md](../../ROADMAP.md); the design is in [../design.md](../design.md).

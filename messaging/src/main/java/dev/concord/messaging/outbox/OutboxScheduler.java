@@ -1,4 +1,4 @@
-package dev.concord.order.outbox;
+package dev.concord.messaging.outbox;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

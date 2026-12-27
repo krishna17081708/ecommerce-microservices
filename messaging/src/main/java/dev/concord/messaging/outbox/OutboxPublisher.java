@@ -1,4 +1,4 @@
-package dev.concord.order.outbox;
+package dev.concord.messaging.outbox;
 
 import dev.concord.events.EventTypes;
 import org.apache.kafka.clients.producer.ProducerRecord;

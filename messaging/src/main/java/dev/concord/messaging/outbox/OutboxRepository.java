@@ -1,4 +1,4 @@
-package dev.concord.order.outbox;
+package dev.concord.messaging.outbox;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;

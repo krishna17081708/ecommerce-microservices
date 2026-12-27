@@ -1,4 +1,4 @@
-package dev.concord.order.outbox;
+package dev.concord.messaging.outbox;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -30,7 +30,11 @@ public class OutboxEvent {
     @Column(name = "event_type", nullable = false, length = 50)
     private String eventType;
 
-    @Column(name = "payload", nullable = false, columnDefinition = "json")
+    /**
+     * The event exactly as serialized. Deliberately text, not MySQL's JSON type: a JSON column re-parses the document,
+     * reorders keys and stores numbers as floating point (3998.00 came back as 3998.0), which is wrong for money.
+     */
+    @Column(name = "payload", nullable = false, columnDefinition = "mediumtext")
     private String payload;
 
     @Column(name = "created_at", nullable = false)

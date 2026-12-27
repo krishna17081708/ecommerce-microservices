@@ -1,4 +1,4 @@
-package dev.concord.order.outbox;
+package dev.concord.messaging.outbox;
 
 import dev.concord.events.EventEnvelope;
 import org.springframework.stereotype.Component;

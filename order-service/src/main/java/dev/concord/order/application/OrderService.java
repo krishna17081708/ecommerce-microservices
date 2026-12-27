@@ -10,7 +10,7 @@ import dev.concord.order.catalog.ProductInfo;
 import dev.concord.order.domain.Order;
 import dev.concord.order.domain.OrderLine;
 import dev.concord.order.domain.OrderRepository;
-import dev.concord.order.outbox.OutboxWriter;
+import dev.concord.messaging.outbox.OutboxWriter;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 

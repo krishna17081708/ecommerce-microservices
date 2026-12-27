@@ -24,6 +24,7 @@
     <!-- One module per service. Notification, auth and gateway are added in M6/M7. -->
     <modules>
         <module>events</module>
+        <module>messaging</module>
         <module>order-service</module>
         <module>inventory-service</module>
         <module>payment-service</module>
@@ -34,6 +35,11 @@
             <dependency>
                 <groupId>dev.concord</groupId>
                 <artifactId>events</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.concord</groupId>
+                <artifactId>messaging</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

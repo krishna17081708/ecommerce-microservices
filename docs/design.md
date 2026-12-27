@@ -120,13 +120,15 @@ Versioning rule: adding an optional field is compatible (consumers ignore unknow
 
 ## 6. Tables per service
 
-Every service that publishes has `outbox`; every service that consumes has `processed_events`.
+Every service that publishes has `outbox`; every service that consumes has `processed_events`. The code that uses
+them lives once, in the shared `messaging` module (since M2); the tables stay in each service's own database.
 
 ```sql
 -- shared shape (in each service's own database)
 outbox(id BIGINT AUTO_INCREMENT PK, event_id CHAR(36) UNIQUE, topic VARCHAR(100), message_key VARCHAR(64),
-       event_type VARCHAR(50), payload JSON, created_at DATETIME(6), published_at DATETIME(6) NULL,
+       event_type VARCHAR(50), payload MEDIUMTEXT, created_at DATETIME(6), published_at DATETIME(6) NULL,
        INDEX (published_at, id))
+-- payload is text on purpose: MySQL's JSON type re-parses the document and stored 3998.00 as 3998.0 (found in M2)
 processed_events(event_id CHAR(36) PK, event_type VARCHAR(50), processed_at DATETIME(6))
 ```
 

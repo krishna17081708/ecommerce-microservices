@@ -1,8 +1,11 @@
-package dev.concord.order.outbox;
+package dev.concord.order;
 
 import dev.concord.events.EventTypes;
 import dev.concord.events.Topics;
-import dev.concord.order.TestcontainersConfiguration;
+import dev.concord.messaging.outbox.OutboxEvent;
+import dev.concord.messaging.outbox.OutboxPublisher;
+import dev.concord.messaging.outbox.OutboxRepository;
+import dev.concord.messaging.outbox.OutboxWriter;
 import dev.concord.order.catalog.CatalogUnavailableException;
 import dev.concord.order.catalog.ProductCatalog;
 import dev.concord.order.catalog.ProductInfo;
@@ -126,6 +129,8 @@ class OrderOutboxIntegrationTest {
         assertThat(new String(record.headers().lastHeader(EventTypes.HEADER).value(), StandardCharsets.UTF_8))
                 .isEqualTo(EventTypes.ORDER_CREATED);
 
+        // money must arrive exactly as written: "3498.00", not a floating-point "3498.0"
+        assertThat(record.value()).contains("\"totalAmount\":3498.00");
         JsonNode event = objectMapper.readTree(record.value());
         OutboxEvent row = outboxRepository.findByMessageKey(orderId).getFirst();
         assertThat(event.get("eventId").asString()).isEqualTo(row.getEventId());
