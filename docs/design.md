@@ -1,6 +1,6 @@
 # Concord design (M0)
 
-Status: decided on 2026-12-27. Changes after this point must update this file. Updated in M3 (see §9).
+Status: decided on 2026-12-27. Changes after this point must update this file. Updated in M3 and M4 (see §9, §10).
 
 ## 1. Decisions and their costs
 
@@ -35,7 +35,7 @@ Notification consumes  OrderConfirmed
                        OrderCancelled
 ```
 
-Topics: `order.events`, `inventory.events`, `payment.events`; 3 partitions each; created by `infra/kafka/create-topics.sh`. Dead-letter topics (`<topic>.DLT`) are added in M4.
+Topics: `order.events`, `inventory.events`, `payment.events`; 3 partitions each; created by `infra/kafka/create-topics.sh`, together with their dead-letter topics `<topic>.DLT` (3 partitions each, since M4).
 
 ## 3. Flows
 
@@ -138,7 +138,8 @@ processed_events(event_id CHAR(36) PK, event_type VARCHAR(50), processed_at DATE
 order_db
 ```sql
 orders(id CHAR(36) PK, customer_id VARCHAR(64), status VARCHAR(20), total_amount DECIMAL(12,2), currency CHAR(3),
-       cancel_reason VARCHAR(30) NULL, created_at, updated_at, INDEX (status, created_at))
+       cancel_reason VARCHAR(30) NULL, correlation_id VARCHAR(64) NULL, created_at, updated_at, version,
+       INDEX (status, created_at))
 order_items(order_id FK, product_id VARCHAR(64), product_name VARCHAR(200), unit_price DECIMAL(12,2), quantity INT)
 ```
 
@@ -207,3 +208,19 @@ users(id CHAR(36) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), rol
   against an `OrderCreated` that is skipped and replayed later (M4 dead-letter replay).
 - `KafkaErrorHandlingConfig` moved to the shared `messaging` module; `StockReleased` items are `{productId, quantity}`.
 - End-to-end tests (`e2e-tests`, Failsafe, `./mvnw verify`) run the real service jars against Testcontainers.
+
+## 10. Changes in M4
+
+- **Dead-letter topics:** after retries (1 s growing to 30 s, for up to 5 min; `concord.kafka.retry.*`), or at once for
+  unreadable/invalid records, a failed record goes to `<topic>.DLT` (same partition, key, value, headers, plus
+  `kafka_dlt-*` exception headers). The destination is named in code, not left to Spring Kafka's default (4.x uses
+  `-dlt`). A dead record's order stays PENDING and is then cancelled by the timeout.
+- **Stuck-order checker (D3 built):** every `check-interval-ms` (10 s) Order cancels up to `batch-size` (100) orders
+  PENDING longer than `pending-timeout` (2 min), one transaction each; a version conflict means the order was just
+  confirmed, so the checker skips it without retrying.
+- **Correlation ids:** Order validates `X-Correlation-Id` (1–64 of `[A-Za-z0-9._-]`, else a new UUID) and stores it on
+  the order; every service puts the event's correlation id and order id into the logging MDC (shared Kafka record
+  interceptor); log pattern `[corr=… order=…]`.
+- **"Replay twice changes nothing"** is checked by an end-to-end test that compares whole-database snapshots. Breaking
+  only `processed_events` didn't change state (the business-state checks are a second idempotency layer); breaking both
+  did.

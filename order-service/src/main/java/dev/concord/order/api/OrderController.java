@@ -9,12 +9,12 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
-import java.util.UUID;
 
 /**
  * Order API.
@@ -28,7 +28,6 @@ import java.util.UUID;
 public class OrderController {
 
     static final String CUSTOMER_HEADER = "X-Customer-Id";
-    static final String CORRELATION_HEADER = "X-Correlation-Id";
 
     private final OrderService orderService;
 
@@ -42,17 +41,14 @@ public class OrderController {
      */
     @PostMapping
     public ResponseEntity<OrderResponse> create(@RequestHeader(CUSTOMER_HEADER) String customerId,
-                                                @RequestHeader(value = CORRELATION_HEADER, required = false) String correlationId,
+                                                @RequestAttribute(CorrelationIdFilter.ATTRIBUTE) String correlationId,
                                                 @Valid @RequestBody CreateOrderRequest request) {
-        String correlation = (correlationId == null || correlationId.isBlank())
-                ? UUID.randomUUID().toString() : correlationId;
         Order order = orderService.placeOrder(
                 requireCustomer(customerId),
                 request.items().stream().map(i -> new RequestedItem(i.productId(), i.quantity())).toList(),
-                correlation);
-        return ResponseEntity.created(URI.create("/orders/" + order.getId()))
-                .header(CORRELATION_HEADER, correlation)
-                .body(OrderResponse.from(order));
+                correlationId);
+        // the filter already put X-Correlation-Id on the response
+        return ResponseEntity.created(URI.create("/orders/" + order.getId())).body(OrderResponse.from(order));
     }
 
     @GetMapping("/{orderId}")

@@ -52,7 +52,7 @@ public class OrderService {
         String currency = priced.currency();
 
         return transactionTemplate.execute(status -> {
-            Order order = orderRepository.save(Order.place(customerId, lines, currency));
+            Order order = orderRepository.save(Order.place(customerId, lines, currency, correlationId));
             outboxWriter.append(Topics.ORDER_EVENTS, EventEnvelope.of(
                     EventTypes.ORDER_CREATED,
                     order.getIdAsUuid(),

@@ -24,8 +24,8 @@ import java.util.UUID;
  * {@link OrderStatus} whether the move is allowed.
  *
  * <p>{@code @Version} adds optimistic locking: if two transactions load the same order and both try to change it,
- * the second commit fails instead of silently overwriting the first. This matters in M3/M4, when a payment event
- * and the timeout checker can race for the same PENDING order.
+ * the second commit fails instead of silently overwriting the first. This matters when a payment event and the
+ * timeout checker race for the same PENDING order.
  */
 @Entity
 @Table(name = "orders")
@@ -52,6 +52,10 @@ public class Order {
     @Column(name = "cancel_reason", length = 30)
     private CancelReason cancelReason;
 
+    /** The request that created the order; reused by events Order sends later on its own (timeout). */
+    @Column(name = "correlation_id", length = 64)
+    private String correlationId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -70,8 +74,13 @@ public class Order {
         // for JPA
     }
 
-    /** Creates a new PENDING order. The total is computed from the lines, never taken from the client. */
+    /** Creates a new PENDING order without a correlation id (tests). */
     public static Order place(String customerId, List<OrderLine> lines, String currency) {
+        return place(customerId, lines, currency, null);
+    }
+
+    /** Creates a new PENDING order. The total is computed from the lines, never taken from the client. */
+    public static Order place(String customerId, List<OrderLine> lines, String currency, String correlationId) {
         if (lines.isEmpty()) {
             throw new IllegalArgumentException("an order needs at least one line");
         }
@@ -82,6 +91,7 @@ public class Order {
         order.lines = new ArrayList<>(lines);
         order.totalAmount = lines.stream().map(OrderLine::lineTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
         order.currency = currency;
+        order.correlationId = correlationId;
         order.createdAt = Instant.now();
         order.updatedAt = order.createdAt;
         return order;
@@ -130,6 +140,10 @@ public class Order {
 
     public CancelReason getCancelReason() {
         return cancelReason;
+    }
+
+    public String getCorrelationId() {
+        return correlationId;
     }
 
     public Instant getCreatedAt() {

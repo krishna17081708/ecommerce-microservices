@@ -6,6 +6,7 @@ import dev.concord.messaging.outbox.OutboxEvent;
 import dev.concord.messaging.outbox.OutboxPublisher;
 import dev.concord.messaging.outbox.OutboxRepository;
 import dev.concord.messaging.outbox.OutboxWriter;
+import dev.concord.order.api.CorrelationIdFilter;
 import dev.concord.order.catalog.CatalogUnavailableException;
 import dev.concord.order.catalog.ProductCatalog;
 import dev.concord.order.catalog.ProductInfo;
@@ -69,6 +70,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(TestcontainersConfiguration.class)
 @TestPropertySource(properties = {
         "concord.outbox.scheduler-enabled=false",
+        "concord.order.timeout.checker-enabled=false",
         "spring.datasource.password=unused-replaced-by-testcontainers"
 })
 class OrderOutboxIntegrationTest {
@@ -81,6 +83,7 @@ class OrderOutboxIntegrationTest {
     @Autowired TransactionTemplate transactionTemplate;
     @Autowired ObjectMapper objectMapper;
     @Autowired KafkaContainer kafka;
+    @Autowired CorrelationIdFilter correlationIdFilter;
 
     @MockitoBean ProductCatalog productCatalog;
 
@@ -88,7 +91,7 @@ class OrderOutboxIntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(correlationIdFilter).build();
         given(productCatalog.findByIds(any())).willReturn(Map.of(
                 "p-1", new ProductInfo("p-1", "Blue T-shirt", new BigDecimal("999.00"), "INR"),
                 "p-2", new ProductInfo("p-2", "Cap", new BigDecimal("1500.00"), "INR")));
@@ -213,6 +216,21 @@ class OrderOutboxIntegrationTest {
                 .andExpect(jsonPath("$.items.length()").value(2));
         mvc.perform(get("/orders/" + orderId).header("X-Customer-Id", "someone-else"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void unsafeCorrelationIdIsReplaced_andTheIdIsStoredWithTheOrder() throws Exception {
+        String tooLong = "x".repeat(65);
+        String response = mvc.perform(post("/orders").header("X-Customer-Id", "cust-g")
+                        .header("X-Correlation-Id", tooLong)
+                        .contentType(MediaType.APPLICATION_JSON).content(body("p-1", 1)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getHeader("X-Correlation-Id");
+        assertThat(response).isNotEqualTo(tooLong).hasSize(36); // a fresh UUID instead
+
+        Placed placed = place("cust-g");
+        assertThat(orderRepository.findById(placed.orderId()).orElseThrow().getCorrelationId())
+                .isEqualTo(placed.correlationId());
     }
 
     // ---------------------------------------------------------------- helpers

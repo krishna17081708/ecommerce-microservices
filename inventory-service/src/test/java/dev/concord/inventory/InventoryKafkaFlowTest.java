@@ -15,6 +15,9 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -47,6 +50,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Through real Kafka: OrderCreated in → reservation → StockReserved out (via the outbox). Plus the products API. */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
+@ExtendWith(OutputCaptureExtension.class)
 @TestPropertySource(properties = {
         "concord.outbox.scheduler-enabled=false",
         "spring.datasource.password=unused-replaced-by-testcontainers"
@@ -87,6 +91,48 @@ class InventoryKafkaFlowTest {
         assertThat(json.get("correlationId").asString()).isEqualTo(event.correlationId());
     }
 
+    /**
+     * M4: a record that can never be processed (here: not JSON) goes to order.events.DLT with the exception in its
+     * headers, and the partition keeps moving: a valid event for the same key (same partition) sent right after it is
+     * processed normally. Before M4 it would only have been logged and skipped.
+     */
+    @Test
+    void poisonRecordGoesToTheDeadLetterTopic_andTheNextEventOnThePartitionIsStillProcessed() throws Exception {
+        String p = uniqueProductId("dlt");
+        products.save(new Product(p, "DLT item", new BigDecimal("100.00"), "INR", 5));
+        EventEnvelope<OrderCreated> good = orderCreated(line(p, 1));
+        String key = good.orderId().toString();
+
+        ProducerRecord<String, String> poison = new ProducerRecord<>(Topics.ORDER_EVENTS, key, "{not json");
+        poison.headers().add(EventTypes.HEADER, EventTypes.ORDER_CREATED.getBytes(StandardCharsets.UTF_8));
+        kafkaTemplate.send(poison).get();
+        send(good);
+
+        waitUntil(() -> reservations.existsById(key), "the good event after the poison one");
+        List<ConsumerRecord<String, String>> dead = readAllEventually(Topics.ORDER_EVENTS + ".DLT", key);
+        assertThat(dead).hasSize(1);
+        ConsumerRecord<String, String> record = dead.getFirst();
+        assertThat(record.value()).isEqualTo("{not json");
+        assertThat(header(record, EventTypes.HEADER)).isEqualTo(EventTypes.ORDER_CREATED); // original headers kept
+        assertThat(header(record, "kafka_dlt-exception-fqcn")).contains("ListenerExecutionFailedException");
+        assertThat(header(record, "kafka_dlt-original-topic")).isEqualTo(Topics.ORDER_EVENTS);
+    }
+
+    /** M4: while an event is handled, every log line carries its correlation id and order id. */
+    @Test
+    void logLinesWhileHandlingAnEventCarryItsCorrelationId(CapturedOutput output) throws Exception {
+        String p = uniqueProductId("log");
+        products.save(new Product(p, "Log item", new BigDecimal("100.00"), "INR", 5));
+        EventEnvelope<OrderCreated> event = orderCreated(line(p, 1));
+
+        send(event);
+        waitUntil(() -> reservations.existsById(event.orderId().toString()), "reservation");
+
+        assertThat(output.getOut()).contains("[corr=" + event.correlationId() + " order=" + event.orderId() + "]")
+                .containsPattern("corr=" + event.correlationId() + " order=" + event.orderId()
+                        + "\\].*Reserved stock for order");
+    }
+
     @Test
     void productsApiReturnsRequestedIdsAndSkipsUnknownOnes() throws Exception {
         MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
@@ -115,6 +161,25 @@ class InventoryKafkaFlowTest {
             }
             Thread.sleep(200);
         }
+    }
+
+    private static String header(ConsumerRecord<String, String> record, String name) {
+        var h = record.headers().lastHeader(name);
+        return h == null ? null : new String(h.value(), StandardCharsets.UTF_8);
+    }
+
+    /** The DLT record is written asynchronously after the failure: poll the topic until it shows up. */
+    private List<ConsumerRecord<String, String>> readAllEventually(String topic, String key) throws Exception {
+        long deadline = System.currentTimeMillis() + 30_000;
+        List<ConsumerRecord<String, String>> found;
+        do {
+            found = readAll(topic, key);
+            if (!found.isEmpty()) {
+                return found;
+            }
+            Thread.sleep(500);
+        } while (System.currentTimeMillis() < deadline);
+        return found;
     }
 
     private List<ConsumerRecord<String, String>> readAll(String topic, String key) {

@@ -1,8 +1,12 @@
 package dev.concord.e2e;
 
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,6 +19,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,8 +31,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * M3 "done when": the happy path and both failure paths, end to end, through the real services and real Kafka.
  * Only the public HTTP APIs are used: POST/GET /orders (Order), GET /products and /reservations (Inventory),
  * GET /balances and /payments (Payment). Demo data comes from the services' db/seed scripts; each test uses a different
- * product, and checks differences (before vs after), so the tests don't depend on each other.
+ * product, and checks differences (before vs after), so the tests don't depend on each other. The replay test runs
+ * last because it replays everything the other tests produced.
  */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class SagaEndToEndIT {
 
     private static final ConcordStack stack = new ConcordStack();
@@ -144,7 +151,98 @@ class SagaEndToEndIT {
                 balanceBefore.subtract(new BigDecimal("2499.00").multiply(BigDecimal.valueOf(stockBefore))));
     }
 
+    /**
+     * M4, decision D3, with a real outage: Payment is killed, an order is placed, Inventory reserves the stock, and
+     * nobody answers. After the timeout Order cancels it (TIMEOUT) and Inventory gives the stock back. When Payment
+     * comes back it finds StockReserved and OrderCancelled waiting, in either order: it either charges and then
+     * refunds, or sees the cancel first and never charges. Either way the customer ends with their money.
+     */
+    @Test
+    void paymentDown_orderTimesOut_stockReleased_andMoneyIsWholeWhenPaymentReturns() throws Exception {
+        int stockBefore = stock("mug-concord");
+        BigDecimal balanceBefore = balance("cust-alice");
+        stack.kill("payment-service");
+        try {
+            String orderId = placeOrder("cust-alice", "mug-concord", 1);
+            JsonNode order = awaitOrder("cust-alice", orderId, o -> !o.get("status").asString().equals("PENDING"));
+
+            assertThat(order.get("status").asString()).isEqualTo("CANCELLED");
+            assertThat(order.get("cancelReason").asString()).isEqualTo("TIMEOUT");
+            assertThat(awaitReservationStatus(orderId, "RELEASED")).isEqualTo("RELEASED");
+            assertThat(stock("mug-concord")).isEqualTo(stockBefore);
+
+            stack.restart("payment-service", stack.paymentPort);
+            String paymentStatus = awaitPaymentStatusIn(orderId, List.of("REFUNDED", "CANCELLED_BEFORE_CHARGE"));
+            assertThat(paymentStatus).isIn("REFUNDED", "CANCELLED_BEFORE_CHARGE");
+            assertThat(balance("cust-alice")).isEqualByComparingTo(balanceBefore);
+            System.out.println("[e2e] timeout test: Payment ended with " + paymentStatus);
+        } finally {
+            if (status(stack.paymentPort, "/actuator/health") != 200) {
+                stack.restart("payment-service", stack.paymentPort);
+            }
+        }
+    }
+
+    /**
+     * M4 "done when": replaying every event twice changes nothing. All records of all three topics (from every test
+     * in this class) are sent again, twice, exactly as they were. Afterwards the whole business state (every order,
+     * product, reservation, balance, payment, and the number of events each service has emitted) must be identical,
+     * and each service must have counted exactly two duplicates for every event it handles.
+     */
+    @Test
+    @Order(Integer.MAX_VALUE)
+    void replayingEveryEventTwice_changesNothing() throws Exception {
+        // make sure there is something of every kind to replay, even when this test runs alone
+        awaitOrder("cust-alice", placeOrder("cust-alice", "cap-black", 1), o -> isFinal(o));
+        awaitOrder("cust-broke", placeOrder("cust-broke", "cap-black", 1), o -> isFinal(o));
+        awaitOrder("cust-alice", placeOrder("cust-alice", "cap-black", 99), o -> isFinal(o));
+
+        EventReplay replay = new EventReplay(stack);
+        replay.awaitQuiet();
+        Map<String, List<String>> before = replay.snapshot();
+        Map<String, Long> duplicatesBefore = duplicateCounts(replay);
+        List<ConsumerRecord<String, String>> everything = replay.readEverything();
+
+        replay.resend(everything);
+        replay.resend(everything);
+        replay.awaitQuiet();
+
+        assertThat(replay.snapshot()).isEqualTo(before);
+        for (String db : EventReplay.HANDLED.keySet()) {
+            long handled = everything.stream()
+                    .filter(r -> EventReplay.HANDLED.get(db).contains(EventReplay.eventType(r))).count();
+            assertThat(replay.duplicateCount(db) - duplicatesBefore.get(db)).as(db).isEqualTo(2 * handled);
+        }
+        System.out.println("[e2e] replayed " + everything.size() + " records twice; state unchanged; "
+                + before.get("orders").size() + " orders compared");
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    private static boolean isFinal(JsonNode order) {
+        return !order.get("status").asString().equals("PENDING");
+    }
+
+    private static Map<String, Long> duplicateCounts(EventReplay replay) throws Exception {
+        return Map.of("order_db", replay.duplicateCount("order_db"),
+                "inventory_db", replay.duplicateCount("inventory_db"),
+                "payment_db", replay.duplicateCount("payment_db"));
+    }
+
+    private static String awaitPaymentStatusIn(String orderId, List<String> expected) throws Exception {
+        long deadline = System.currentTimeMillis() + 60_000;
+        String status = "missing";
+        while (System.currentTimeMillis() < deadline) {
+            if (status(stack.paymentPort, "/payments/" + orderId) == 200) {
+                status = get(stack.paymentPort, "/payments/" + orderId).get("status").asString();
+                if (expected.contains(status)) {
+                    return status;
+                }
+            }
+            Thread.sleep(250);
+        }
+        return status;
+    }
 
     private static String placeOrder(String customer, String productId, int quantity) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + stack.orderPort + "/orders"))

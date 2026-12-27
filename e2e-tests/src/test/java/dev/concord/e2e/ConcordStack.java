@@ -16,8 +16,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -32,6 +36,7 @@ import java.util.Map;
 final class ConcordStack implements AutoCloseable {
 
     private static final String DB_PASSWORD = "e2e-service-password";
+    static final Duration ORDER_TIMEOUT = Duration.ofSeconds(15);
 
     final MySQLContainer mysql = new MySQLContainer("mysql:8.4")
             // the project's own init script: one database and one user per service (decision D8)
@@ -41,7 +46,8 @@ final class ConcordStack implements AutoCloseable {
             .withEnv("SERVICE_DB_PASSWORD", DB_PASSWORD);
     final KafkaContainer kafka = new KafkaContainer("apache/kafka:4.4.0");
 
-    private final List<Process> processes = new ArrayList<>();
+    private final Map<String, Process> processes = new LinkedHashMap<>();
+    private final Map<String, List<String>> commands = new LinkedHashMap<>();
     final int orderPort = freePort();
     final int inventoryPort = freePort();
     final int paymentPort = freePort();
@@ -53,19 +59,25 @@ final class ConcordStack implements AutoCloseable {
         start("inventory-service", inventoryPort, "inventory_db");
         start("payment-service", paymentPort, "payment_db");
         start("order-service", orderPort, "order_db",
-                "--concord.inventory.base-url=http://localhost:" + inventoryPort);
+                "--concord.inventory.base-url=http://localhost:" + inventoryPort,
+                // short timeout so the timeout test doesn't wait 2 minutes; still far above a normal saga (~1-2 s)
+                "--concord.order.timeout.pending-timeout=" + ORDER_TIMEOUT.toSeconds() + "s",
+                "--concord.order.timeout.check-interval-ms=1000");
         for (int port : List.of(inventoryPort, paymentPort, orderPort)) {
             awaitHealthy(port);
         }
     }
 
-    /** Same topics as infra/kafka/create-topics.sh: 3 partitions each. */
+    /** Same topics as infra/kafka/create-topics.sh: 3 partitions each, plus the dead-letter topics. */
     private void createTopics() throws Exception {
         try (Admin admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers()))) {
             admin.createTopics(List.of(
                     new NewTopic(Topics.ORDER_EVENTS, 3, (short) 1),
                     new NewTopic(Topics.INVENTORY_EVENTS, 3, (short) 1),
-                    new NewTopic(Topics.PAYMENT_EVENTS, 3, (short) 1))).all().get();
+                    new NewTopic(Topics.PAYMENT_EVENTS, 3, (short) 1),
+                    new NewTopic(Topics.ORDER_EVENTS + ".DLT", 3, (short) 1),
+                    new NewTopic(Topics.INVENTORY_EVENTS + ".DLT", 3, (short) 1),
+                    new NewTopic(Topics.PAYMENT_EVENTS + ".DLT", 3, (short) 1))).all().get();
         }
     }
 
@@ -85,18 +97,42 @@ final class ConcordStack implements AutoCloseable {
                 "--spring.datasource.password=" + DB_PASSWORD,
                 "--spring.kafka.bootstrap-servers=" + kafka.getBootstrapServers()));
         command.addAll(List.of(extraArgs));
-        Process process = new ProcessBuilder(command)
+        commands.put(service, command);
+        launch(service);
+    }
+
+    private void launch(String service) throws IOException {
+        Process process = new ProcessBuilder(commands.get(service))
                 .redirectErrorStream(true)
-                .redirectOutput(logDir.resolve(service + ".log").toFile())
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(Path.of("target", "e2e-logs", service + ".log").toFile()))
                 .start();
-        processes.add(process);
+        processes.put(service, process);
+    }
+
+    /** Stops one service as abruptly as a crash (the process is killed, no graceful shutdown). */
+    void kill(String service) throws InterruptedException {
+        Process process = processes.get(service);
+        process.destroyForcibly();
+        process.waitFor();
+    }
+
+    /** Starts a killed service again with the same settings and waits until it is healthy. */
+    void restart(String service, int port) throws Exception {
+        launch(service);
+        awaitHealthy(port);
+    }
+
+    /** A root connection to the MySQL container, for whole-database snapshots (tests only). */
+    Connection rootConnection() throws SQLException {
+        return DriverManager.getConnection(
+                "jdbc:mysql://" + mysql.getHost() + ":" + mysql.getMappedPort(3306) + "/", "root", mysql.getPassword());
     }
 
     private void awaitHealthy(int port) throws Exception {
         HttpClient http = HttpClient.newHttpClient();
         long deadline = System.currentTimeMillis() + 180_000;
         while (System.currentTimeMillis() < deadline) {
-            for (Process p : processes) {
+            for (Process p : processes.values()) {
                 if (!p.isAlive()) {
                     throw new IllegalStateException("A service exited during startup; see e2e-tests/target/e2e-logs");
                 }
@@ -118,7 +154,7 @@ final class ConcordStack implements AutoCloseable {
 
     @Override
     public void close() {
-        processes.forEach(Process::destroy);
+        processes.values().forEach(Process::destroy);
         kafka.stop();
         mysql.stop();
     }

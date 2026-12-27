@@ -39,6 +39,11 @@ concord:
     send-timeout: 10s
     poll-interval-ms: 500
 
+logging:
+  pattern:
+    # every line shows which request/order it belongs to (filled from the event or HTTP header; see LogContext)
+    level: "%5p [corr=%X{correlationId:-} order=%X{orderId:-}]"
+
 management:
   endpoints:
     web:

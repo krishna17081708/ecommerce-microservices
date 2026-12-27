@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(TestcontainersConfiguration.class)
 @TestPropertySource(properties = {
         "concord.outbox.scheduler-enabled=false",
+        "concord.order.timeout.checker-enabled=false",
         "spring.datasource.password=unused-replaced-by-testcontainers"
 })
 class OrderSagaTest {

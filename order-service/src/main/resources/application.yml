@@ -37,10 +37,20 @@ concord:
   inventory:
     base-url: ${INVENTORY_URL:http://localhost:8082}
     timeout: 2s
+  order:
+    timeout:
+      pending-timeout: 2m        # decision D3: PENDING longer than this -> CANCELLED (TIMEOUT) + compensation
+      check-interval-ms: 10000   # how often the stuck-order checker looks
+      batch-size: 100
   outbox:
     batch-size: 100
     send-timeout: 10s
     poll-interval-ms: 500
+
+logging:
+  pattern:
+    # every line shows which request/order it belongs to (filled from the event or HTTP header; see LogContext)
+    level: "%5p [corr=%X{correlationId:-} order=%X{orderId:-}]"
 
 management:
   endpoints:
