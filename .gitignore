@@ -11,3 +11,6 @@ target/
 .vscode/
 *.class
 .DS_Store
+
+# Logs and process ids from scripts/concord.sh
+logs/

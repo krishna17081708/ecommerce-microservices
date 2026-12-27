@@ -394,3 +394,14 @@ its database.
   sent away from `/admin`, admins away from the shop.
 - **Done when:** a crash test can be shown live and the orders seen recovering on the dashboard.
 
+
+## 17. Changes in M10
+
+- **Host ports configurable** (`docker-compose.yml`): `MYSQL_PORT`, `KAFKA_PORT`, `KAFKA_UI_PORT` from `.env`, with the
+  §8 values as defaults; Kafka's `EXTERNAL` advertised listener uses `KAFKA_PORT` too, so clients on the host are sent
+  to the port they actually reach. A second copy of the stack also needs its own compose project (`-p <name>`), since
+  the file sets `name: concord`.
+- **`scripts/concord.sh start|stop|status [service…]`** runs the seven jars on the host: reads `SERVICE_DB_PASSWORD`
+  (and the port overrides, plus `GATEWAY_PORT`) from `.env`, sets `DB_PORT`, `KAFKA_BOOTSTRAP` and `GATEWAY_URL` to
+  match, logs to `logs/` (git-ignored), waits for `/actuator/health`. No service code changed.
+- **Documentation:** root `README.md`, `docs/demo-script.md`, `docs/resume-bullets.md`.
