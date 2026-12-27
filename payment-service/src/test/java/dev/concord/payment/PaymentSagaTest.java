@@ -232,6 +232,14 @@ class PaymentSagaTest {
                 .andExpect(jsonPath("$.balance").value(380.0));
         mvc.perform(get("/wallet").header("X-Customer-Id", "nobody")).andExpect(status().isNotFound());
         mvc.perform(get("/wallet")).andExpect(status().isBadRequest());
+
+        // M9 admin views: the wallet reconciles on Payment's own data (opened with 500, holds 380, charged 120)
+        mvc.perform(get("/admin/wallets")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.customerId == '" + customer + "')].openingBalance").value(500.0))
+                .andExpect(jsonPath("$[?(@.customerId == '" + customer + "')].charged").value(120.0))
+                .andExpect(jsonPath("$[?(@.customerId == '" + customer + "')].reconciles").value(true));
+        mvc.perform(get("/admin/payments")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[?(@.orderId == '" + event.orderId() + "')].status").value("CHARGED"));
     }
 
     // ---------------------------------------------------------------- helpers

@@ -61,6 +61,19 @@ Green and red never decorate; they mean an outcome. Every state carried by colou
 filled = done · hollow = waiting · struck = failed · half = compensated · dash = skipped · dotted = unknown, each with
 a visually hidden state name.
 
+## Operations screens (M9, `src/pages/Admin*.tsx`, `src/styles/ops.css`)
+
+- Same world, read as a register of the running system, built for a projected screen (nothing below
+  `--size-small`). Main column (orders, latest orders) and side column (stock, counts, dead letters, event log) split
+  by an ink rule; the consistency report runs full width below.
+- Services as a strip of hairline cells, in the order a request meets them; a down service gets `--bad-wash` and a
+  struck mark.
+- Stuck orders are the one framed block: a full `--bad` border on `--bad-wash`, never a bar down one side.
+- Rule and handler states reuse the step marks: OK = filled, broken = struck, can't tell = dotted, not yet = hollow.
+- Order counts use the display face at `--size-total` in a three-cell register, not a hero metric.
+- A failed refresh keeps the last data and says so in red under the title; a missing part says which service didn't
+  answer while the rest of the page keeps working.
+
 ## Motion
 
 One authored moment: the status word sets in when the order settles (fade/blur, exponential ease-out); waiting step

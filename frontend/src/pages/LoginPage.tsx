@@ -13,6 +13,7 @@ const DEMO_USERS = [
   { email: 'alice@concord.test', note: 'plenty of money: orders confirm' },
   { email: 'bob@concord.test', note: 'a little money: bigger orders fail' },
   { email: 'broke@concord.test', note: 'empty wallet: every order is cancelled' },
+  { email: 'admin@concord.test', note: 'operations dashboard: every service, live' },
 ];
 
 export function LoginPage() {
@@ -135,7 +136,7 @@ export function LoginPage() {
 
         {mode === 'login' && (
           <div className="demo-users">
-            <p className="demo-users__title">Demo customers</p>
+            <p className="demo-users__title">Demo accounts</p>
             <ul>
               {DEMO_USERS.map((u) => (
                 <li key={u.email}>

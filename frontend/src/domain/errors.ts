@@ -16,6 +16,8 @@ export function describeError(error: Error, context: 'order' | 'load' | 'auth' =
         return context === 'auth'
           ? { title: 'Wrong email or password', body: error.detail ?? 'Check both and try again.' }
           : { title: 'Your session ended', body: 'Log in again to continue.' };
+      case 403:
+        return { title: 'Admins only', body: 'This needs an account with the admin role.' };
       case 404:
         return { title: 'Not found', body: error.detail ?? 'It does not exist, or it belongs to another account.' };
       case 409:

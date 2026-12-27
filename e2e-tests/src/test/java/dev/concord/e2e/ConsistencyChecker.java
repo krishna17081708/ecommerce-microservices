@@ -117,7 +117,7 @@ final class ConsistencyChecker {
         for (List<String> r : rows("SELECT id, status, TIMESTAMPDIFF(SECOND, created_at, UTC_TIMESTAMP(6)) "
                 + "FROM order_db.orders WHERE status NOT IN ('CONFIRMED', 'CANCELLED')")) {
             long ageSeconds = Long.parseLong(r.get(2));
-            if (ageSeconds > ConcordStack.ORDER_TIMEOUT.toSeconds() + GRACE_SECONDS) {
+            if (ageSeconds > stack.orderTimeout.toSeconds() + GRACE_SECONDS) {
                 v.add("rule 1: order " + r.get(0) + " is " + r.get(1) + " after " + ageSeconds + " s");
             }
         }
@@ -315,7 +315,7 @@ final class ConsistencyChecker {
     /** Consumers caught up, outboxes drained, and no order PENDING (or the timeout window plus grace has passed). */
     private void settle() throws Exception {
         long deadline = System.currentTimeMillis()
-                + (ConcordStack.ORDER_TIMEOUT.toSeconds() + GRACE_SECONDS) * 1000 + 60_000;
+                + (stack.orderTimeout.toSeconds() + GRACE_SECONDS) * 1000 + 60_000;
         while (true) {
             replay.awaitQuiet();
             if (replay.singleLong("SELECT COUNT(*) FROM order_db.orders WHERE status = 'PENDING'") == 0

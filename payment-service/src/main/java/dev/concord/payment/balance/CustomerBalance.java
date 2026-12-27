@@ -26,6 +26,10 @@ public class CustomerBalance {
     @Column(name = "currency", nullable = false, columnDefinition = "char(3)")
     private String currency;
 
+    /** M9: what the wallet started with; never changed by charges or refunds (V2__customer_balances_opening_balance). */
+    @Column(name = "opening_balance", nullable = false, precision = 12, scale = 2, updatable = false)
+    private BigDecimal openingBalance;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -36,6 +40,7 @@ public class CustomerBalance {
     public CustomerBalance(String customerId, BigDecimal balance, String currency) {
         this.customerId = customerId;
         this.balance = balance;
+        this.openingBalance = balance; // a new wallet starts with what it holds
         this.currency = currency;
         this.updatedAt = Instant.now();
     }
@@ -46,6 +51,10 @@ public class CustomerBalance {
 
     public BigDecimal getBalance() {
         return balance;
+    }
+
+    public BigDecimal getOpeningBalance() {
+        return openingBalance;
     }
 
     public String getCurrency() {

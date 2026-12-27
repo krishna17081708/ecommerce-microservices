@@ -136,6 +136,21 @@ class AuthApiTest {
     }
 
     @Test
+    void theDemoAdmin_logsInWithTheAdminRole_andTheUserListHoldsNoEmailsOrHashes() throws Exception {
+        String token = json.readTree(mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(body("admin@concord.test", "concord-demo-123")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+                .get("accessToken").asString();
+        assertThat(SignedJWT.parse(token).getJWTClaimsSet().getStringClaim("role")).isEqualTo("ADMIN");
+
+        String users = mvc.perform(get("/admin/users")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.userId == 'admin-ops')].role").value("ADMIN"))
+                .andExpect(jsonPath("$[?(@.userId == 'cust-alice')].role").value("CUSTOMER"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(users).doesNotContain("@concord.test").doesNotContain("$2a$");
+    }
+
+    @Test
     void signUp_writesExactlyOneUserRegistered_inTheSameTransaction_keyedByTheUserId() throws Exception {
         String email = unique("wallet") + "@example.com";
         String userId = json.readTree(mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON)

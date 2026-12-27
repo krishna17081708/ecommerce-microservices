@@ -1,0 +1,699 @@
+/*
+ * Operations (M9): the same printed catalogue, now a register of the running system. Sections are
+ * separated by ink rules, rows by seams; steel still means "running" or "you can act", green and red
+ * still mean only an outcome. Built to be read on a projected screen: nothing below --size-small.
+ */
+
+.topbar__role {
+  font-size: var(--size-label);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--ink);
+}
+
+.tone-steel {
+  color: var(--steel);
+}
+
+.ops-data {
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ================= Page ================= */
+
+.ops {
+  padding: var(--space-7) var(--gutter) var(--space-8);
+}
+
+.ops__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-5) var(--space-7);
+  padding-bottom: var(--space-5);
+  border-bottom: var(--rule);
+}
+
+.ops__fresh {
+  margin-top: var(--space-3);
+  color: var(--ink-3);
+  font-size: var(--size-small);
+}
+
+.ops__fresh--stale {
+  color: var(--bad);
+  font-size: var(--size-small);
+}
+
+.ops__split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 27rem);
+  border-bottom: var(--rule);
+}
+
+.ops__main {
+  padding-right: var(--space-6);
+  border-right: var(--rule);
+  min-width: 0;
+}
+
+.ops__side {
+  padding-left: var(--space-6);
+  min-width: 0;
+}
+
+/* ================= Sections ================= */
+
+.ops-section {
+  padding: var(--space-5) 0 var(--space-6);
+}
+
+.ops-section + .ops-section {
+  border-top: var(--hairline);
+}
+
+.ops-section__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+  font-size: var(--size-label);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.ops-section__count {
+  font-size: var(--size-small);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-3);
+}
+
+.ops-link {
+  font-size: var(--size-body);
+}
+
+.calm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-2);
+}
+
+/* ================= Demo traffic ================= */
+
+.demo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 34rem;
+}
+
+.demo__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.segmented--three {
+  grid-template-columns: repeat(3, 3.25rem);
+}
+
+.demo__result {
+  min-height: 1.5em;
+  font-size: var(--size-small);
+  color: var(--ink-2);
+}
+
+/* ================= Services ================= */
+
+.services {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  border-top: var(--hairline);
+  border-left: var(--hairline);
+}
+
+.service {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    'mark name'
+    'mark state'
+    'detail detail';
+  column-gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border-right: var(--hairline);
+  border-bottom: var(--hairline);
+}
+
+.service .step-mark {
+  grid-area: mark;
+}
+
+.service__name {
+  grid-area: name;
+  font-weight: 600;
+}
+
+.service__state {
+  grid-area: state;
+  font-size: var(--size-small);
+  color: var(--ink-3);
+}
+
+.service--down {
+  background: var(--bad-wash);
+}
+
+.service--down .service__state {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.service__detail {
+  grid-area: detail;
+  margin-top: var(--space-1);
+  font-size: var(--size-small);
+  color: var(--bad);
+}
+
+/* ================= Orders register ================= */
+
+.register {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: var(--hairline);
+}
+
+.register__cell {
+  padding: 0 var(--space-4) var(--space-4) 0;
+}
+
+.register__cell + .register__cell {
+  padding-left: var(--space-4);
+  border-left: var(--hairline);
+}
+
+.register dt {
+  font-size: var(--size-label);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.register dd {
+  font-family: var(--font-display);
+  font-size: var(--size-total);
+  line-height: 1.1;
+  margin-top: var(--space-1);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.register__note {
+  margin-top: var(--space-3);
+  font-size: var(--size-small);
+  color: var(--ink-2);
+}
+
+.ops-section > .calm {
+  margin-top: var(--space-4);
+}
+
+/* Stuck orders: the one block the eye must find during the crash demo. A full red frame, never a side bar. */
+.stuck {
+  margin-top: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-3);
+  border: 1px solid var(--bad);
+  background: var(--bad-wash);
+}
+
+.stuck__title {
+  font-family: var(--font-display);
+  font-size: var(--size-name);
+  font-weight: 400;
+  color: var(--bad);
+}
+
+.stuck__body {
+  margin: var(--space-2) 0 var(--space-3);
+  max-width: 62ch;
+  color: var(--ink);
+}
+
+.stuck .ledger th {
+  border-bottom-color: var(--bad);
+}
+
+.stuck .ledger td {
+  border-bottom-color: color-mix(in srgb, var(--bad) 25%, transparent);
+}
+
+/* ================= Tables and tallies ================= */
+
+.ledger--tight td {
+  padding: var(--space-3) var(--space-3);
+  vertical-align: middle;
+}
+
+.ledger--tight th:first-child,
+.ledger--tight td:first-child {
+  padding-left: 0;
+}
+
+.ledger--tight th:last-child,
+.ledger--tight td:last-child {
+  padding-right: 0;
+}
+
+.ledger--compact td .step-mark {
+  vertical-align: middle;
+}
+
+.tally {
+  display: flex;
+  flex-direction: column;
+}
+
+.tally__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  border-bottom: var(--hairline);
+}
+
+.tally__row dt {
+  color: var(--ink-2);
+}
+
+.tally__row dd {
+  font-weight: 600;
+}
+
+/* ================= Dead letters ================= */
+
+.dead {
+  list-style: none;
+}
+
+.dead__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-bottom: var(--hairline);
+}
+
+.dead__what {
+  font-weight: 600;
+}
+
+.dead__why {
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+/* ================= Consistency ================= */
+
+.consistency {
+  padding-top: var(--space-6);
+}
+
+.consistency__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3) var(--space-5);
+}
+
+.consistency__head .ops-section__title {
+  margin-bottom: 0;
+}
+
+.consistency__verdict {
+  font-family: var(--font-display);
+  font-size: var(--size-name);
+  line-height: 1.1;
+}
+
+.consistency__verdict--ok {
+  color: var(--ok);
+}
+
+.consistency__verdict--bad {
+  color: var(--bad);
+}
+
+.consistency__verdict--unknown {
+  color: var(--ink-2);
+}
+
+.consistency__head .button {
+  margin-left: auto;
+}
+
+.consistency__meta {
+  margin: var(--space-3) 0 var(--space-4);
+  max-width: 80ch;
+  font-size: var(--size-small);
+  color: var(--ink-3);
+}
+
+.rules {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  column-gap: var(--space-6);
+  border-top: var(--rule);
+}
+
+.rule {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-bottom: var(--hairline);
+}
+
+.rule__title {
+  font-weight: 600;
+}
+
+.rule__note {
+  margin-top: var(--space-1);
+  font-size: var(--size-small);
+  color: var(--ink-3);
+}
+
+.rule--violated .rule__title {
+  color: var(--bad);
+}
+
+.rule__violations {
+  margin-top: var(--space-2);
+  padding-left: var(--space-4);
+  font-size: var(--size-small);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.rule__violations li + li {
+  margin-top: var(--space-1);
+}
+
+.consistency__warnings {
+  margin-top: var(--space-4);
+  padding-left: var(--space-4);
+  font-size: var(--size-small);
+  color: var(--ink-2);
+}
+
+/* ================= Trace ================= */
+
+.trace {
+  padding: var(--space-6) var(--gutter) var(--space-8);
+}
+
+.trace__id {
+  font-family: var(--font-display);
+  font-variant-numeric: lining-nums;
+}
+
+.trace__split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 25rem);
+  margin-top: var(--space-5);
+  border-top: var(--rule);
+}
+
+.trace__events {
+  padding: var(--space-5) var(--space-6) 0 0;
+  border-right: var(--rule);
+  min-width: 0;
+}
+
+.trace__order {
+  padding: var(--space-5) 0 0 var(--space-6);
+  min-width: 0;
+}
+
+.trace__status .status {
+  font-family: var(--font-display);
+  font-size: var(--size-total);
+  line-height: 1.1;
+}
+
+.trace__status .status__reason {
+  display: block;
+  font-family: var(--font-ui);
+  font-size: var(--size-body);
+  margin-top: var(--space-1);
+}
+
+.facts {
+  margin-top: var(--space-5);
+  border-top: var(--hairline);
+}
+
+.facts > div {
+  padding: var(--space-3) 0;
+  border-bottom: var(--hairline);
+}
+
+.facts dt {
+  font-size: var(--size-label);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.facts dd {
+  margin-top: var(--space-1);
+  min-width: 0;
+}
+
+.facts__line {
+  display: block;
+}
+
+.facts__hint {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--size-small);
+  color: var(--ink-3);
+}
+
+.facts .copy-id__value {
+  overflow-wrap: anywhere;
+}
+
+/* The event timeline: offsets in a fixed column, so the gaps between steps read down the page. */
+.events {
+  list-style: none;
+}
+
+.event {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  column-gap: var(--space-4);
+  padding: var(--space-4) 0;
+  border-bottom: var(--hairline);
+}
+
+.event__time {
+  padding-top: 0.3rem;
+  color: var(--steel);
+  font-weight: 600;
+  text-align: right;
+}
+
+.event__name {
+  font-family: var(--font-display);
+  font-size: var(--size-name);
+  line-height: 1.15;
+}
+
+.event__meta {
+  margin-top: var(--space-1);
+  font-size: var(--size-small);
+  color: var(--ink-3);
+}
+
+.event__copies {
+  margin-top: var(--space-2);
+  font-size: var(--size-small);
+  color: var(--ink);
+}
+
+.handlers {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin-top: var(--space-3);
+}
+
+.handler {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.handler__service {
+  font-weight: 600;
+}
+
+.handler__text {
+  font-size: var(--size-small);
+  color: var(--ink-3);
+}
+
+.handler--not-yet .handler__text {
+  color: var(--steel);
+  font-weight: 600;
+}
+
+.event__payload {
+  margin-top: var(--space-3);
+}
+
+.event__payload summary {
+  cursor: pointer;
+  font-size: var(--size-small);
+  font-weight: 600;
+  color: var(--steel);
+  width: fit-content;
+}
+
+.event__payload pre {
+  margin-top: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: var(--paper-sunk);
+  font-family: var(--font-data);
+  font-size: var(--size-small);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+/* ================= Narrow screens ================= */
+
+@media (max-width: 1100px) {
+  .ops__split,
+  .trace__split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ops__main,
+  .trace__events {
+    padding-right: 0;
+    border-right: 0;
+  }
+  .ops__side,
+  .trace__order {
+    padding-left: 0;
+    border-top: var(--rule);
+  }
+  .trace__order {
+    order: -1;
+    padding-bottom: var(--space-5);
+  }
+  .trace__events {
+    border-top: var(--rule);
+  }
+}
+
+@media (max-width: 720px) {
+  /* The shop's phone ledger turns rows into grids; the tight padding must not come back. */
+  .ledger--tight td,
+  .ledger--tight td:first-child,
+  .ledger--tight td:last-child {
+    padding: 0;
+  }
+  .ledger--tight tr {
+    padding: var(--space-3) 0;
+  }
+  /* Stock stays a table: four short columns fit a phone, and the headings say which number is which. */
+  .ledger--compact {
+    display: table;
+  }
+  .ledger--compact thead {
+    display: table-header-group;
+  }
+  .ledger--compact tbody {
+    display: table-row-group;
+  }
+  .ledger--compact tr {
+    display: table-row;
+  }
+  .ledger--compact th,
+  .ledger--compact td,
+  .ledger--compact td:first-child,
+  .ledger--compact td:last-child {
+    display: table-cell;
+    padding: var(--space-3) var(--space-2);
+    border-bottom: var(--hairline);
+  }
+  .ledger--compact th {
+    border-bottom: var(--rule);
+  }
+  .ledger--compact th:first-child,
+  .ledger--compact td:first-child {
+    padding-left: 0;
+  }
+  .ledger--compact th:last-child,
+  .ledger--compact td:last-child {
+    padding-right: 0;
+  }
+  tr.recent {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'id total'
+      'status age'
+      'customer customer';
+  }
+  .recent__id {
+    grid-area: id;
+  }
+  .recent__total {
+    grid-area: total;
+  }
+  .recent__status {
+    grid-area: status;
+  }
+  .recent__age {
+    grid-area: age;
+  }
+  .recent__customer {
+    grid-area: customer;
+    font-size: var(--size-small);
+    color: var(--ink-3);
+  }
+  .register dd {
+    font-size: var(--size-name);
+  }
+  .event {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .event__time {
+    text-align: left;
+    padding-top: 0;
+  }
+  .consistency__head .button {
+    margin-left: 0;
+  }
+}

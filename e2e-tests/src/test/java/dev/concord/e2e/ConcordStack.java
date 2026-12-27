@@ -36,7 +36,18 @@ import java.util.Map;
 final class ConcordStack implements AutoCloseable {
 
     private static final String DB_PASSWORD = "e2e-service-password";
+    /** Short so the timeout test doesn't wait 2 minutes; still far above a normal saga (~1-2 s). */
     static final Duration ORDER_TIMEOUT = Duration.ofSeconds(15);
+    /** This stack's order timeout: {@link #ORDER_TIMEOUT} unless a test needs orders to outlive a restart. */
+    final Duration orderTimeout;
+
+    ConcordStack() {
+        this(ORDER_TIMEOUT);
+    }
+
+    ConcordStack(Duration orderTimeout) {
+        this.orderTimeout = orderTimeout;
+    }
 
     final MySQLContainer mysql = new MySQLContainer("mysql:8.4")
             // the project's own init script: one database and one user per service (decision D8)
@@ -54,6 +65,9 @@ final class ConcordStack implements AutoCloseable {
     final int notificationPort = freePort();
     final int authPort = freePort();
     final int gatewayPort = freePort();
+    final int adminPort = freePort();
+    /** Short in the e2e run so the dashboard's consistency report judges orders a few seconds after they settle. */
+    static final Duration SETTLE_GRACE = Duration.ofSeconds(3);
 
     void start() throws Exception {
         mysql.start();
@@ -65,17 +79,27 @@ final class ConcordStack implements AutoCloseable {
         start("auth-service", authPort, "auth_db");
         start("order-service", orderPort, "order_db",
                 "--concord.inventory.base-url=http://localhost:" + inventoryPort,
-                // short timeout so the timeout test doesn't wait 2 minutes; still far above a normal saga (~1-2 s)
-                "--concord.order.timeout.pending-timeout=" + ORDER_TIMEOUT.toSeconds() + "s",
+                "--concord.order.timeout.pending-timeout=" + orderTimeout.toSeconds() + "s",
                 "--concord.order.timeout.check-interval-ms=1000");
+        // M9: the admin service reads every topic into its own event log and asks each service's /admin views
+        start("admin-service", adminPort, "admin_db",
+                "--ORDER_URL=http://localhost:" + orderPort,
+                "--INVENTORY_URL=http://localhost:" + inventoryPort,
+                "--PAYMENT_URL=http://localhost:" + paymentPort,
+                "--NOTIFICATION_URL=http://localhost:" + notificationPort,
+                "--AUTH_URL=http://localhost:" + authPort,
+                "--GATEWAY_URL=http://localhost:" + gatewayPort,
+                "--ORDER_TIMEOUT=" + orderTimeout.toSeconds() + "s",
+                "--concord.admin.settle-grace=" + SETTLE_GRACE.toSeconds() + "s");
         // the gateway has no database and no Kafka: only where each service lives
         startProcess("gateway", gatewayPort, List.of(
+                "--ADMIN_URL=http://localhost:" + adminPort,
                 "--AUTH_URL=http://localhost:" + authPort,
                 "--ORDER_URL=http://localhost:" + orderPort,
                 "--INVENTORY_URL=http://localhost:" + inventoryPort,
                 "--PAYMENT_URL=http://localhost:" + paymentPort,
                 "--NOTIFICATION_URL=http://localhost:" + notificationPort));
-        for (int port : List.of(inventoryPort, paymentPort, notificationPort, authPort, orderPort, gatewayPort)) {
+        for (int port : List.of(inventoryPort, paymentPort, notificationPort, authPort, orderPort, adminPort, gatewayPort)) {
             awaitHealthy(port);
         }
     }

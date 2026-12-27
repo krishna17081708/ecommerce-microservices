@@ -1,11 +1,11 @@
-# Concord frontend (M8)
+# Concord frontend (M8, M9)
 
 Customer screens for Concord: log in / sign up, catalogue, place order, live order status, my orders, wallet,
-notifications. React 19 + TypeScript + Vite; every request goes through the gateway.
+notifications. Since M9 also the operations dashboard and per-order event trace for admins. React 19 + TypeScript + Vite; every request goes through the gateway.
 
 ## Run
 
-Start the backend first (Docker services, the five services and the gateway, see the repository README). Then:
+Start the backend first (Docker services, the six services and the gateway, see the repository README). Then:
 
 ```sh
 cd frontend
@@ -23,6 +23,11 @@ VITE_API_BASE_URL=http://localhost:8088
 Demo users: `alice@concord.test`, `bob@concord.test`, `broke@concord.test` (empty wallet), password
 `concord-demo-123`. Since M8.5 a new sign-up gets a ₹5,000 demo wallet a moment after sign-up (the top bar shows "Opening wallet…" until
 it exists), and a pending order can be cancelled from its order page.
+
+Since M9, `admin@concord.test` (same password) opens **Operations** at `/admin`: every service's health, orders by
+state with stuck ones framed, stock, payments, dead letters, the live consistency report, and a button that places
+demo orders. Click an order for its event trace. To demo a crash: stop the Payment service, place 10 demo orders,
+watch them turn stuck after 10 s, start Payment again and watch them settle.
 
 ## Check
 

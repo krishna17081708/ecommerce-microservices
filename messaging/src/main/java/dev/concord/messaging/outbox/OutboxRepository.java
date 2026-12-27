@@ -1,5 +1,6 @@
 package dev.concord.messaging.outbox;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,4 +27,7 @@ public interface OutboxRepository extends JpaRepository<OutboxEvent, Long> {
     long countByPublishedAtIsNull();
 
     List<OutboxEvent> findByMessageKey(String messageKey);
+
+    /** M9 admin view: the newest rows first. */
+    List<OutboxEvent> findAllByOrderByIdDesc(Limit limit);
 }

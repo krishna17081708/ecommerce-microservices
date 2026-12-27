@@ -30,6 +30,7 @@
         <module>payment-service</module>
         <module>notification-service</module>
         <module>auth-service</module>
+        <module>admin-service</module>
         <module>gateway</module>
         <!-- Last on purpose: its tests start the services' packaged jars, so they must be built first. -->
         <module>e2e-tests</module>

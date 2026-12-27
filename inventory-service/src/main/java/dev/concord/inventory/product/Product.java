@@ -32,6 +32,10 @@ public class Product {
     @Column(name = "available", nullable = false)
     private int available;
 
+    /** M9: units ever received into stock; never changed by reservations (see V4__products_stock_received.sql). */
+    @Column(name = "stock_received", nullable = false, updatable = false)
+    private int stockReceived;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -45,6 +49,7 @@ public class Product {
         this.price = price;
         this.currency = currency;
         this.available = available;
+        this.stockReceived = available; // a new product: everything it received is still available
         this.updatedAt = Instant.now();
     }
 
@@ -66,6 +71,10 @@ public class Product {
 
     public int getAvailable() {
         return available;
+    }
+
+    public int getStockReceived() {
+        return stockReceived;
     }
 
     public Instant getUpdatedAt() {

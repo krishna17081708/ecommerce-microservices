@@ -38,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -94,6 +95,18 @@ class OrderCancelTest {
         assertThat(envelope.get("payload").get("customerId").asString()).isEqualTo(order.getCustomerId());
         // the cancel joins the order's original trace, not the new request's id
         assertThat(envelope.get("correlationId").asString()).isEqualTo("corr-placed-1");
+
+        // M9 admin views (no X-Customer-Id: only the gateway's admin route reaches these)
+        mvc.perform(get("/admin/orders/{id}", order.getId())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelReason").value("CANCELLED_BY_CUSTOMER"))
+                .andExpect(jsonPath("$.correlationId").value("corr-placed-1"))
+                .andExpect(jsonPath("$.items[0].productId").value("p-1"));
+        mvc.perform(get("/admin/orders").param("status", "CANCELLED")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[?(@.orderId == '" + order.getId() + "')].status").value("CANCELLED"));
+        mvc.perform(get("/admin/orders/summary")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.cancelledByReason.CANCELLED_BY_CUSTOMER").isNumber());
+        mvc.perform(get("/admin/orders/{id}", UUID.randomUUID().toString())).andExpect(status().isNotFound());
     }
 
     @Test

@@ -1,11 +1,13 @@
 package dev.concord.messaging.inbox;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.List;
 
 public interface ProcessedEventRepository extends JpaRepository<ProcessedEvent, String> {
 
@@ -28,4 +30,7 @@ public interface ProcessedEventRepository extends JpaRepository<ProcessedEvent, 
             """, nativeQuery = true)
     int insertOrCountDuplicate(@Param("eventId") String eventId, @Param("eventType") String eventType,
                                @Param("processedAt") Instant processedAt);
+
+    /** M9 admin view: the newest first. */
+    List<ProcessedEvent> findAllByOrderByProcessedAtDesc(Limit limit);
 }

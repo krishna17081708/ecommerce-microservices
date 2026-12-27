@@ -31,6 +31,9 @@ class DemoUsers implements ApplicationRunner {
         accounts.ensureUser("cust-alice", "alice@concord.test", password, Role.CUSTOMER);
         accounts.ensureUser("cust-bob", "bob@concord.test", password, Role.CUSTOMER);
         accounts.ensureUser("cust-broke", "broke@concord.test", password, Role.CUSTOMER);
-        log.info("Demo users ready: alice@concord.test, bob@concord.test, broke@concord.test");
+        // M9: the operator of the admin dashboard. Role ADMIN: the gateway lets only this role reach /api/admin/**.
+        // It has no wallet (it never orders), and rule 6 only counts CUSTOMER accounts.
+        accounts.ensureUser("admin-ops", "admin@concord.test", password, Role.ADMIN);
+        log.info("Demo users ready: alice@concord.test, bob@concord.test, broke@concord.test, admin@concord.test");
     }
 }

@@ -75,6 +75,13 @@ class NotificationKafkaFlowTest {
 
         waitUntil(() -> output.getOut().contains("Duplicate OrderConfirmed " + confirmed.eventId()), "the duplicate");
         assertThat(notifications.findByOrderId(orderId.toString())).hasSize(1);
+        // M9 admin views: the notification, and the skipped redelivery counted in the inbox
+        MockMvc admin = MockMvcBuilders.webAppContextSetup(context).build();
+        admin.perform(get("/admin/notifications")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[?(@.orderId == '" + orderId + "')].type").value("ORDER_CONFIRMED"));
+        admin.perform(get("/admin/processed").param("eventId", confirmed.eventId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[0].duplicateCount").value(1));
         assertThat(output.getOut()).containsPattern("\\[corr=" + confirmed.correlationId() + " order=" + orderId
                 + "\\].*EMAIL to customer " + customer + " \\[ORDER_CONFIRMED\\]");
 

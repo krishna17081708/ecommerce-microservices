@@ -32,8 +32,8 @@ public interface CustomerBalanceRepository extends JpaRepository<CustomerBalance
      */
     @Modifying
     @Query(value = """
-            INSERT IGNORE INTO customer_balances (customer_id, balance, currency, updated_at)
-            VALUES (:customerId, :balance, :currency, :now)
+            INSERT IGNORE INTO customer_balances (customer_id, balance, opening_balance, currency, updated_at)
+            VALUES (:customerId, :balance, :balance, :currency, :now)
             """, nativeQuery = true)
     int openIfAbsent(@Param("customerId") String customerId, @Param("balance") BigDecimal balance,
                      @Param("currency") String currency, @Param("now") Instant now);

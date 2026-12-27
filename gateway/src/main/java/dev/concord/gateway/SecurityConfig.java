@@ -2,7 +2,9 @@ package dev.concord.gateway;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -13,19 +15,25 @@ import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.authentication.ReactiveJwtAuthenticationConverterAdapter;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.reactive.CorsConfigurationSource;
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.List;
 
 /**
  * Who may call what (design D12): sign-up, log-in and the product catalogue are public; everything else needs a valid
- * token, else 401 before any service is called. Stateless: no session, no cookie, so no CSRF token is needed (CSRF
- * abuses cookies the browser sends by itself; a bearer token is only sent when our code adds it).
+ * token, else 401 before any service is called. Since M9, {@code /api/admin/**} also needs the token's {@code role}
+ * claim to be {@code ADMIN}: a valid customer token gets 403 there, and the admin service is never called.
+ * Stateless: no session, no cookie, so no CSRF token is needed (CSRF abuses cookies the browser sends by itself; a
+ * bearer token is only sent when our code adds it).
  */
 @Configuration
 public class SecurityConfig {
@@ -44,9 +52,20 @@ public class SecurityConfig {
                         .pathMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
                         .pathMatchers(HttpMethod.GET, "/api/products", "/api/products/**").permitAll()
                         .pathMatchers("/actuator/health").permitAll()
+                        .pathMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyExchange().authenticated())
-                .oauth2ResourceServer(rs -> rs.jwt(Customizer.withDefaults()))
+                .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(roleAsAuthority())))
                 .build();
+    }
+
+    /** The token's {@code role} claim (CUSTOMER or ADMIN, set by the auth service) becomes the authority ROLE_x. */
+    static Converter<Jwt, Mono<AbstractAuthenticationToken>> roleAsAuthority() {
+        JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
+        authorities.setAuthoritiesClaimName("role");
+        authorities.setAuthorityPrefix("ROLE_");
+        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(authorities);
+        return new ReactiveJwtAuthenticationConverterAdapter(converter);
     }
 
     /**

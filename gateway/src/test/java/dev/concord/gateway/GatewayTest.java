@@ -34,7 +34,8 @@ class GatewayTest {
 
     @DynamicPropertySource
     static void routesToTheFakeBackend(DynamicPropertyRegistry registry) {
-        for (String service : new String[]{"AUTH_URL", "ORDER_URL", "INVENTORY_URL", "PAYMENT_URL", "NOTIFICATION_URL"}) {
+        for (String service : new String[]{"AUTH_URL", "ORDER_URL", "INVENTORY_URL", "PAYMENT_URL", "NOTIFICATION_URL",
+                "ADMIN_URL"}) {
             registry.add(service, backend::url);
         }
     }
@@ -115,6 +116,21 @@ class GatewayTest {
         client.post().uri("/api/auth/login").bodyValue("{}").exchange().expectStatus().isOk();
         assertThat(backend.last().path()).isEqualTo("/auth/login");
         client.post().uri("/api/products").bodyValue("{}").exchange().expectStatus().isUnauthorized(); // GET only
+    }
+
+    /** M9: /api/admin/** needs role ADMIN. A customer's valid token is 403 and never reaches the admin service. */
+    @Test
+    void adminRoutes_needTheAdminRole() throws Exception {
+        client.get().uri("/api/admin/overview").exchange().expectStatus().isUnauthorized();
+        client.get().uri("/api/admin/overview").header("Authorization", "Bearer " + backend.token("cust-1"))
+                .exchange().expectStatus().isForbidden();
+        assertThat(backend.received).isEmpty();
+
+        client.get().uri("/api/admin/overview").header("Authorization", "Bearer " + backend.adminToken("admin-ops"))
+                .exchange().expectStatus().isOk();
+        assertThat(backend.last().path()).isEqualTo("/admin/overview");
+        assertThat(backend.last().role()).isEqualTo("ADMIN");
+        assertThat(backend.last().customer()).isEqualTo("admin-ops");
     }
 
     /** Internal views are simply not routed: with a valid token they are 404, and no service is called. */

@@ -24,6 +24,10 @@ Status: decided on 2026-12-27. Changes after this point must update this file. U
 | D16 | Order status updates (M8) | **polling** with backoff (0.5 s → 1 s → 2 s), `Retry-After` on 429 | no push endpoint needed; sagas settle in ~1–2 s | wasted requests, up to one interval of delay, load grows with watchers; SSE would need a Kafka-to-HTTP endpoint |
 | D18 | New-account wallet (M8.5) | Auth publishes **`UserRegistered`** (outbox, same transaction as the user row) on a new topic `auth.events`; Payment opens the wallet with a configurable welcome balance (₹5,000), guarded by its inbox **and** `INSERT IGNORE` on the primary key | sign-up can't succeed without its event; a duplicate or replay never tops a wallet up; Auth needs no call to Payment | eventual consistency: for ~1 s after sign-up the wallet doesn't exist yet (the UI shows "Opening wallet…" and waits); Auth now depends on Kafka to *publish* (not to sign up: the outbox holds the event) |
 | D19 | Customer cancel (M8.5) | `POST /orders/{id}/cancel` while PENDING reuses **`OrderCancelled`** (reason `CANCELLED_BY_CUSTOMER`) as the single compensation trigger (D6); `@Version` decides the race with `PaymentSucceeded` | no new event type, no new code in Inventory or Payment; repeat clicks are idempotent | after the click the customer can't see *whether* stock was held or money taken, only that both are undone; PENDING lasts ~1 s, so it is mostly useful when a service is slow or down |
+| D20 | Admin data (M9) | a sixth service, **admin-service**: its own consumer groups read every topic (and every `.DLT`) into its own `event_log`/`dead_letters` tables; everything else comes from small read-only `/admin/*` views each service exposes about its **own** data | no service reads another's database (D8 holds); the per-order trace and dead letters exist nowhere else; the report runs on the live system | one more process to run; its event log lags Kafka by a moment; the services' admin views are reachable by anything inside the network (same trust boundary as D11) |
+| D21 | Admin access (M9) | gateway route `/api/admin/**` → admin-service, allowed only for tokens with `role = ADMIN` (403 otherwise); a seeded demo admin `admin@concord.test` | the role check sits in one place, next to the token check; customers can't reach any internal view | role is fixed at sign-up (no admin UI to grant it); the frontend hides admin screens by the token's role claim, which is display only |
+| D22 | Live consistency report (M9) | the six rules (§7) checked from the services' admin views; anything that changed within the last **10 s** (`settle-grace`) is "in flight" and not judged; a service that doesn't answer makes its rules **UNKNOWN**, never OK | a crash shows as "cannot tell", not as a false "consistent" or false "broken"; no global snapshot needed | a real problem shows up to 10 s late; each service's answer is a snapshot from a slightly different moment |
+| D23 | Self-checking data (M9) | `products.stock_received` and `customer_balances.opening_balance` (migrations fill them from existing rows) | Inventory and Payment can prove rules 2 and 3 on their own data (received − available = held; opening − balance = charged) | two more columns to keep right; a future restock or top-up must update them too |
 | D17 | Saga view (M8) | steps **derived from the final status** + reason; notification step only when found | never shows something the API can't prove | can't show when Inventory/Payment acted; a per-order event history endpoint would |
 
 Delivery guarantee: **at-least-once** end to end. The outbox may publish an event twice (crash after sending, before marking it sent), and Kafka may redeliver. Every consumer is idempotent (processed-events table), which turns at-least-once into "effectively once".
@@ -48,6 +52,10 @@ Notification consumes  OrderConfirmed
 Auth         produces  UserRegistered
 Payment      consumes  UserRegistered   → opens the new user's wallet
 ```
+
+Since M9 the **admin service** reads every topic above and every `.DLT` with its own consumer groups
+(`admin-event-log`, `admin-dead-letters`), only to keep its own copy; it produces nothing, so it never changes the
+saga.
 
 Topics: `order.events`, `inventory.events`, `payment.events`, and since M8.5 `auth.events`; 3 partitions each; created by `infra/kafka/create-topics.sh`, together with their dead-letter topics `<topic>.DLT` (3 partitions each, since M4).
 
@@ -205,6 +213,8 @@ users(id VARCHAR(64) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), 
    belongs to such an account, and its money is counted from the welcome balance in rule 3.
 
 Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the stricter per-order ones, are in §11.
+Since M9 the same rules also run on the live system in the admin service (D22), from each service's API instead of
+its database.
 
 ## 8. Ports
 
@@ -213,6 +223,7 @@ Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the
 | Gateway (M7) | 8080 |
 | Order / Inventory / Payment | 8081 / 8082 / 8083 |
 | Notification / Auth (M6, M7) | 8084 / 8085 |
+| Admin (M9) | 8086 |
 | Kafka UI | 8090 |
 | MySQL | 3307 |
 | Kafka (from your machine) | 9094 |
@@ -358,3 +369,28 @@ Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the
   balance, duplicates, existing wallet untouched, concurrent copies, through Kafka. Order `OrderCancelTest`: 7 cases
   including both sides of the version race. e2e: rule 6, new account confirmed, cancel with Payment down, 409 after
   confirm. The e2e harness now waits for a killed service's port to be free before restarting it.
+
+## 16. Changes in M9
+
+- **Admin service (D20)** `admin-service`, port 8086, database `admin_db` (`infra/mysql/init` creates it). Tables
+  `event_log` (one row per Kafka record, key = topic/partition/offset, so a redelivered event is a second row) and
+  `dead_letters` (with the `kafka_dlt-*` headers: original topic, consumer group, exception). It does not use the
+  shared `messaging` module: it must never publish, and a record it can't parse is stored as unreadable, not
+  dead-lettered.
+- **Service admin views**, read-only, not routed by the gateway: Order `/admin/orders[/summary|/{id}]`, Inventory
+  `/admin/stock`, `/admin/reservations`, Payment `/admin/payments`, `/admin/wallets`, Notification
+  `/admin/notifications`, Auth `/admin/users` (ids and roles only: no emails, no hashes). Every service with an
+  outbox has `/admin/outbox`; every consumer has `/admin/processed` (both from `messaging`).
+- **Admin API** (`/api/admin/**` through the gateway, ADMIN only, D21): `overview` (health of all services, orders by
+  status, stuck orders = PENDING longer than `stuck-after` 10 s, latest orders, stock, reservation and payment counts,
+  dead letters, event-log counts), `orders/{id}/trace` (the order's events in order, who produced each, which consumers
+  handled it from their inboxes, redelivered copies), `consistency` (D22), `dead-letters`, and `demo/orders`
+  (places 1–200 orders for random demo customers through Order's API, for the live demo).
+- **Each part of a page is a `Section` {data, error}**: one service down blanks its own part, never the whole page.
+- **Migrations:** Inventory `V4__products_stock_received.sql`, Payment `V2__customer_balances_opening_balance.sql`
+  (D23). Gateway: `ADMIN_URL`, role from the `role` claim as `ROLE_ADMIN`.
+- **Frontend:** an admin lands on `/admin` (Operations), polled every 2 s (consistency every 10 s), and
+  `/admin/orders/:id` (trace, every 2 s). A failed poll keeps the last answer on screen, marked stale. Customers are
+  sent away from `/admin`, admins away from the shop.
+- **Done when:** a crash test can be shown live and the orders seen recovering on the dashboard.
+

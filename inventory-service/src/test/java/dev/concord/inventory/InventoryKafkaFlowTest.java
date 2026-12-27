@@ -89,6 +89,22 @@ class InventoryKafkaFlowTest {
                 .isEqualTo(EventTypes.STOCK_RESERVED);
         JsonNode json = objectMapper.readTree(out.getFirst().value());
         assertThat(json.get("correlationId").asString()).isEqualTo(event.correlationId());
+
+        // M9 admin views: stock reconciles on Inventory's own data, the inbox shows the skipped redelivery
+        MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        mvc.perform(get("/admin/stock")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.productId == '" + p + "')].stockReceived").value(4))
+                .andExpect(jsonPath("$[?(@.productId == '" + p + "')].available").value(1))
+                .andExpect(jsonPath("$[?(@.productId == '" + p + "')].reserved").value(3))
+                .andExpect(jsonPath("$[?(@.productId == '" + p + "')].reconciles").value(true));
+        mvc.perform(get("/admin/processed").param("eventId", event.eventId().toString())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[0].eventType").value(EventTypes.ORDER_CREATED))
+                .andExpect(jsonPath("$.rows[0].duplicateCount").value(1));
+        mvc.perform(get("/admin/reservations")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[?(@.orderId == '" + orderId + "')].status").value("RESERVED"));
+        mvc.perform(get("/admin/outbox")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unpublished").value(0))
+                .andExpect(jsonPath("$.rows[?(@.messageKey == '" + orderId + "')].eventType").value(EventTypes.STOCK_RESERVED));
     }
 
     /**

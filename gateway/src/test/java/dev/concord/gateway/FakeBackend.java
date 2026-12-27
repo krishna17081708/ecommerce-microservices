@@ -65,7 +65,11 @@ final class FakeBackend {
 
     /** A token as the auth service would issue it, signed with {@code key}. */
     static String token(RSAKey key, String subject, String issuer, Instant expiresAt) throws Exception {
-        JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(issuer).subject(subject).claim("role", "CUSTOMER")
+        return token(key, subject, issuer, expiresAt, "CUSTOMER");
+    }
+
+    static String token(RSAKey key, String subject, String issuer, Instant expiresAt, String role) throws Exception {
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(issuer).subject(subject).claim("role", role)
                 .issueTime(Date.from(expiresAt.minusSeconds(900))).expirationTime(Date.from(expiresAt))
                 .jwtID(UUID.randomUUID().toString()).build();
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID())
@@ -76,6 +80,11 @@ final class FakeBackend {
 
     String token(String subject) throws Exception {
         return token(authKey, subject, "concord-auth", Instant.now().plusSeconds(900));
+    }
+
+    /** M9: a token with role ADMIN. */
+    String adminToken(String subject) throws Exception {
+        return token(authKey, subject, "concord-auth", Instant.now().plusSeconds(900), "ADMIN");
     }
 
     void stop() throws IOException {

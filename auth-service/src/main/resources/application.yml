@@ -39,7 +39,8 @@ concord:
       # and tests; every restart invalidates all tokens, and two instances would sign with different keys).
       private-key-file: ${JWT_PRIVATE_KEY_FILE:}
     demo-users:
-      # alice@concord.test, bob@concord.test, broke@concord.test, with the ids of the demo wallets (cust-alice …).
+      # alice@concord.test, bob@concord.test, broke@concord.test, with the ids of the demo wallets (cust-alice …),
+      # and admin@concord.test (role ADMIN, M9) for the admin dashboard.
       # A production setup turns this off.
       enabled: true
       password: ${DEMO_USER_PASSWORD:concord-demo-123}

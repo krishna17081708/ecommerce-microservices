@@ -45,6 +45,13 @@ spring:
                 - Method=GET
               filters:
                 - StripPrefix=1
+            # M9: the admin service. SecurityConfig lets only tokens with role ADMIN through (others get 403).
+            - id: admin
+              uri: ${ADMIN_URL:http://localhost:8086}
+              predicates:
+                - Path=/api/admin/**
+              filters:
+                - StripPrefix=1
 
 concord:
   gateway:
