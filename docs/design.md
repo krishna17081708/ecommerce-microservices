@@ -1,0 +1,184 @@
+# Design (M0)
+
+Status: decided on 2026-12-27. Changes after this point must update this file.
+
+## 1. Decisions and their costs
+
+| # | Decision | Chosen | Why | Cost we accept |
+|---|---|---|---|---|
+| D1 | Saga style | **Choreography** | 3 steps only; no central coordinator; fewer message types | the flow is spread across services, so it's harder to see; mitigated by correlation ids and the admin trace view (M9) |
+| D2 | Overselling | **Atomic conditional UPDATE** (`… SET available = available - ? WHERE id = ? AND available >= ?`) | one short row lock, no read-then-write gap | only works for checks that fit in one SQL statement; multi-item orders need all-or-nothing handling (see §6) |
+| D3 | Stuck orders | **Timeout cancel + compensation**; a late payment is refunded | keeps the guarantee "every order ends CONFIRMED or CANCELLED" without humans | extra paths (refund, cancellation markers) to build and test; a timeout set too short cancels orders that would have succeeded |
+| D4 | Outbox publishing | **Polling publisher** (`SELECT … FOR UPDATE SKIP LOCKED`) | no extra infrastructure; easy to test | publishing delay up to one poll interval; constant small DB load; Debezium (binlog CDC) would avoid both but adds a connector to run |
+| D5 | Topic layout | **One topic per producing service**, key = order id | all events of one service for one order stay in order; few topics | consumers receive event types they don't need and must skip them |
+| D6 | Compensation trigger | **`OrderCancelled` is the single trigger** for releasing stock and refunding | one path for every cancel reason (rejected stock, failed payment, timeout) | the order shows CANCELLED a moment before stock is actually back |
+| D7 | Product price at order time | Order calls Inventory's catalogue API **once at creation** and stores a **snapshot** (name, price) in the order lines | the client is never trusted with prices; old orders keep the price paid | creating an order fails (HTTP 503) while Inventory is down |
+| D8 | Infrastructure | **One MySQL server, one database + one user per service** | saves memory on an 8 GB Docker; MySQL permissions still enforce "no reading other services' data" | the services share one server's failure and load; in production they would be separate servers |
+| D9 | Customer identity before M7 | `X-Customer-Id` header | lets M1–M6 run without auth | not secure; replaced by the gateway-verified user id in M7 |
+
+Delivery guarantee: **at-least-once** end to end. The outbox may publish an event twice (crash after sending, before marking it sent), and Kafka may redeliver. Every consumer is idempotent (processed-events table), which turns at-least-once into "effectively once".
+
+## 2. Services, topics and who listens to what
+
+```
+                  order.events                inventory.events             payment.events
+Order        produces  OrderCreated        consumes StockRejected       consumes PaymentSucceeded
+                       OrderConfirmed                                           PaymentFailed
+                       OrderCancelled
+Inventory    consumes  OrderCreated        produces StockReserved
+                       OrderConfirmed               StockRejected
+                       OrderCancelled               StockReleased
+Payment      consumes  OrderCancelled      consumes StockReserved       produces PaymentSucceeded
+                                                                                 PaymentFailed
+                                                                                 PaymentRefunded
+Notification consumes  OrderConfirmed
+                       OrderCancelled
+```
+
+Topics: `order.events`, `inventory.events`, `payment.events`; 3 partitions each; created by `infra/kafka/create-topics.sh`. Dead-letter topics (`<topic>.DLT`) are added in M4.
+
+## 3. Flows
+
+Happy path:
+```
+Client ─POST /orders─► Order: PENDING ─OrderCreated─► Inventory: reserve ─StockReserved─► Payment: charge
+                                                                                              │
+Notification ◄─OrderConfirmed─ Order: CONFIRMED ◄──────────────PaymentSucceeded───────────────┘
+Inventory   ◄─OrderConfirmed─  (reservation becomes COMMITTED)
+```
+
+Not enough stock:
+```
+Order: PENDING ─OrderCreated─► Inventory: StockRejected ─► Order: CANCELLED ─OrderCancelled─► Notification
+                                                                             (Inventory, Payment: nothing to undo)
+```
+
+Payment failed:
+```
+… StockReserved ─► Payment: PaymentFailed ─► Order: CANCELLED ─OrderCancelled─► Inventory: release ─StockReleased
+```
+
+Timeout (an order stays PENDING longer than `order.pending-timeout`, default 2 minutes):
+```
+Order checker: CANCELLED (reason TIMEOUT) ─OrderCancelled─► Inventory: release if reserved
+                                                          ─► Payment:   refund if charged ─PaymentRefunded
+```
+
+### The races that matter (and the rule that handles each)
+
+| Race | Rule |
+|---|---|
+| Timeout and `PaymentSucceeded` reach Order at the same time | the state change is `UPDATE orders SET status = ? WHERE id = ? AND status = 'PENDING'`; only one wins. The loser is ignored and logged. |
+| Payment charges, then `OrderCancelled` arrives | Payment refunds and publishes `PaymentRefunded`. |
+| `OrderCancelled` reaches Payment **before** `StockReserved` (different topics, so no ordering between them) | Payment stores a **cancellation marker** (`payments` row with status `CANCELLED_BEFORE_CHARGE`); a later `StockReserved` for that order is skipped, never charged. |
+| `OrderCancelled` reaches Inventory **before** `OrderCreated` | same idea: a `reservations` row with status `CANCELLED`; a later `OrderCreated` is skipped, nothing reserved. |
+| The same event arrives twice | processed-events table: check, apply and record in one local transaction. |
+
+## 4. Order state machine
+
+```
+            StockRejected / PaymentFailed / timeout
+   PENDING ───────────────────────────────────────► CANCELLED   (final)
+      │
+      └──── PaymentSucceeded ─────────────────────► CONFIRMED   (final)
+```
+
+Allowed: `PENDING → CONFIRMED`, `PENDING → CANCELLED`. Everything else is rejected (for example `CONFIRMED → PENDING`, `CANCELLED → CONFIRMED`). A late `PaymentSucceeded` on a `CANCELLED` order changes nothing in Order; Payment's refund handles the money.
+
+Inventory reservation states: `RESERVED → COMMITTED` (order confirmed), `RESERVED → RELEASED` (order cancelled), plus `REJECTED` and `CANCELLED` (cancellation marker).
+Payment states: `CHARGED → REFUNDED`, `FAILED`, `CANCELLED_BEFORE_CHARGE`.
+
+## 5. Event catalogue
+
+Every event is a JSON message with this envelope; the Kafka message key is `orderId`.
+
+| Field | Meaning |
+|---|---|
+| `eventId` | UUID, unique per event; used for idempotency |
+| `eventType` | e.g. `OrderCreated` |
+| `eventVersion` | starts at 1; bumped when the payload changes incompatibly |
+| `orderId` | the saga id and Kafka key |
+| `correlationId` | traces one request across services and logs |
+| `occurredAt` | UTC timestamp |
+| `payload` | event-specific fields below |
+
+| Event | Producer | Payload |
+|---|---|---|
+| `OrderCreated` | Order | customerId, items[productId, quantity, unitPrice], totalAmount, currency |
+| `OrderConfirmed` | Order | customerId, totalAmount |
+| `OrderCancelled` | Order | customerId, reason (`OUT_OF_STOCK`, `PAYMENT_FAILED`, `TIMEOUT`) |
+| `StockReserved` | Inventory | customerId, totalAmount, currency |
+| `StockRejected` | Inventory | reason, items that were short |
+| `StockReleased` | Inventory | items released |
+| `PaymentSucceeded` | Payment | paymentId, amount |
+| `PaymentFailed` | Payment | reason (`INSUFFICIENT_FUNDS`, `UNKNOWN_CUSTOMER`) |
+| `PaymentRefunded` | Payment | paymentId, amount |
+
+`StockReserved` carries the amount so Payment needs nothing from Order's database.
+
+Versioning rule: adding an optional field is compatible (consumers ignore unknown fields). Removing or renaming a field needs a new `eventVersion`, and consumers must handle both versions until the old one is gone.
+
+## 6. Tables per service
+
+Every service that publishes has `outbox`; every service that consumes has `processed_events`.
+
+```sql
+-- shared shape (in each service's own database)
+outbox(id BIGINT AUTO_INCREMENT PK, event_id CHAR(36) UNIQUE, topic VARCHAR(100), message_key VARCHAR(64),
+       event_type VARCHAR(50), payload JSON, created_at DATETIME(6), published_at DATETIME(6) NULL,
+       INDEX (published_at, id))
+processed_events(event_id CHAR(36) PK, event_type VARCHAR(50), processed_at DATETIME(6))
+```
+
+order_db
+```sql
+orders(id CHAR(36) PK, customer_id VARCHAR(64), status VARCHAR(20), total_amount DECIMAL(12,2), currency CHAR(3),
+       cancel_reason VARCHAR(30) NULL, created_at, updated_at, INDEX (status, created_at))
+order_items(order_id FK, product_id VARCHAR(64), product_name VARCHAR(200), unit_price DECIMAL(12,2), quantity INT)
+```
+
+inventory_db
+```sql
+products(id VARCHAR(64) PK, name VARCHAR(200), price DECIMAL(12,2), currency CHAR(3),
+         available INT NOT NULL CHECK (available >= 0), updated_at)
+reservations(order_id CHAR(36) PK, status VARCHAR(20), created_at, updated_at)
+reservation_items(order_id FK, product_id, quantity INT)
+```
+Multi-item orders: all items are decremented in **one local transaction**, items sorted by product id (fixed lock
+order avoids deadlocks, as in the wallet). If any conditional UPDATE changes 0 rows, the whole transaction rolls back
+and `StockRejected` is published.
+
+payment_db
+```sql
+customer_balances(customer_id VARCHAR(64) PK, balance DECIMAL(12,2) NOT NULL CHECK (balance >= 0), currency CHAR(3))
+payments(order_id CHAR(36) PK, customer_id, amount DECIMAL(12,2), status VARCHAR(30), created_at, updated_at)
+```
+Charging uses the same atomic pattern: `UPDATE customer_balances SET balance = balance - ? WHERE customer_id = ? AND balance >= ?`.
+
+notification_db (M6)
+```sql
+notifications(id BIGINT PK, event_id CHAR(36) UNIQUE, order_id, customer_id, type VARCHAR(30), message TEXT, created_at)
+```
+
+auth_db (M7)
+```sql
+users(id CHAR(36) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), role VARCHAR(20), created_at)
+```
+
+## 7. Consistency rules (checked after every proof test in M5)
+
+1. Every order older than the timeout is `CONFIRMED` or `CANCELLED`.
+2. For each product: initial stock − available = quantity in `COMMITTED` reservations (+ `RESERVED` ones still in flight).
+3. Money: sum of `CHARGED` payments = sum of `CONFIRMED` order totals; every cancelled order that was charged is `REFUNDED`.
+4. No `eventId` is processed twice by the same service.
+
+## 8. Ports
+
+| Component | Port |
+|---|---|
+| Gateway (M7) | 8080 |
+| Order / Inventory / Payment | 8081 / 8082 / 8083 |
+| Notification / Auth (M6, M7) | 8084 / 8085 |
+| Kafka UI | 8090 |
+| MySQL | 3307 |
+| Kafka (from your machine) | 9094 |

@@ -1,0 +1,13 @@
+# Build output
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+# Local secrets
+.env
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.class
+.DS_Store
