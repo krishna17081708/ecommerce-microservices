@@ -1,4 +1,4 @@
-# Briefing: teach me my event-driven order system before I build it
+# Briefing: teach me Concord, my event-driven order system, before I build it
 
 Paste everything below the line into a new ChatGPT chat. It tells the tutor who I am, what I'm going to build, and how
 to teach me. No code exists yet.

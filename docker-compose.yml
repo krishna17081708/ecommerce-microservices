@@ -1,8 +1,8 @@
-# Local infrastructure for the event-driven order system.
+# Local infrastructure for Concord, the event-driven order system.
 # Start: docker compose up -d      Stop: docker compose down      Wipe data: docker compose down -v
 # Ports on your machine: MySQL 3307, Kafka 9094, Kafka UI http://localhost:8090
 
-name: orders
+name: concord
 
 services:
   mysql:

@@ -1,4 +1,4 @@
-# Design (M0)
+# Concord design (M0)
 
 Status: decided on 2026-12-27. Changes after this point must update this file.
 

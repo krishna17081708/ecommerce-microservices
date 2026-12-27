@@ -1,4 +1,4 @@
-# Event-driven order system: tech stack and milestones
+# Concord: tech stack and milestones
 
 Rule for every milestone: **correctness first, UI last**. Gateway, auth and frontend start only after the proof tests
 (M5) pass. Versions: use the latest stable release of each tool when you start, and check its official docs.
