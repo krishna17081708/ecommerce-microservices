@@ -2,6 +2,7 @@ package dev.concord.e2e;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -40,10 +41,18 @@ class SagaEndToEndIT {
     private static final ConcordStack stack = new ConcordStack();
     private static final HttpClient http = HttpClient.newHttpClient();
     private static final ObjectMapper json = JsonMapper.builder().build();
+    private static ConsistencyChecker checker;
 
     @BeforeAll
     static void startEverything() throws Exception {
         stack.start();
+        checker = new ConsistencyChecker(stack);
+    }
+
+    /** M5: the consistency rules of design §7 must hold after every end-to-end test, the replay included. */
+    @AfterEach
+    void consistencyRulesHold() throws Exception {
+        System.out.println("[e2e] consistency OK: " + checker.assertConsistent());
     }
 
     @AfterAll

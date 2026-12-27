@@ -10,6 +10,7 @@ was built, the flow, the concepts and the trade-offs. Paste them in order: each 
 | M2 — Inventory service and stock reservation | [M2-inventory-service.md](M2-inventory-service.md) | done |
 | M3 — Payment service and full saga | [M3-payment-and-saga.md](M3-payment-and-saga.md) | done |
 | M4 — Idempotency and failure handling | [M4-failure-handling.md](M4-failure-handling.md) | done |
-| M5 — Proof tests | written when M5 is finished | next |
+| M5 — Proof tests | [M5-proof-tests.md](M5-proof-tests.md) | done |
+| M6 — Notification service | written when M6 is finished | next |
 
 The plan for all milestones is in [../../ROADMAP.md](../../ROADMAP.md); the design is in [../design.md](../design.md).

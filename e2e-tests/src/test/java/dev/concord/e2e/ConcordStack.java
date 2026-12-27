@@ -95,14 +95,27 @@ final class ConcordStack implements AutoCloseable {
                 "--server.port=" + port,
                 "--spring.datasource.url=jdbc:mysql://" + mysql.getHost() + ":" + mysql.getMappedPort(3306) + "/" + database,
                 "--spring.datasource.password=" + DB_PASSWORD,
-                "--spring.kafka.bootstrap-servers=" + kafka.getBootstrapServers()));
+                "--spring.kafka.bootstrap-servers=" + kafka.getBootstrapServers(),
+                // A killed consumer never says goodbye; Kafka drops it from the group only when its session expires
+                // (default 45 s), and a restarted one waits for that. 6 s (the broker's minimum) keeps crash tests
+                // short. Cost in production: a GC pause or network blip longer than this triggers a rebalance.
+                "--spring.kafka.consumer.properties.session.timeout.ms=6000",
+                "--spring.kafka.consumer.properties.heartbeat.interval.ms=2000"));
         command.addAll(List.of(extraArgs));
         commands.put(service, command);
         launch(service);
     }
 
-    private void launch(String service) throws IOException {
-        Process process = new ProcessBuilder(commands.get(service))
+    private void launch(String service, String... overrides) throws IOException {
+        // An override replaces the argument with the same "--key=" instead of being appended: Spring Boot joins
+        // repeated command-line options into one comma-separated value, so "--x=a --x=b" would mean x = "a,b".
+        List<String> command = new ArrayList<>(commands.get(service));
+        for (String override : overrides) {
+            String key = override.substring(0, override.indexOf('=') + 1);
+            command.removeIf(arg -> arg.startsWith(key));
+            command.add(override);
+        }
+        Process process = new ProcessBuilder(command)
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(Path.of("target", "e2e-logs", service + ".log").toFile()))
                 .start();
@@ -119,6 +132,15 @@ final class ConcordStack implements AutoCloseable {
     /** Starts a killed service again with the same settings and waits until it is healthy. */
     void restart(String service, int port) throws Exception {
         launch(service);
+        awaitHealthy(port);
+    }
+
+    /**
+     * Starts a killed service again with some settings changed for this run only (e.g. {@code
+     * --concord.outbox.scheduler-enabled=false}); a later {@link #restart(String, int)} uses the original settings.
+     */
+    void restartWith(String service, int port, String... overrides) throws Exception {
+        launch(service, overrides);
         awaitHealthy(port);
     }
 

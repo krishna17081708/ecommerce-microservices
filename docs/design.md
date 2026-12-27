@@ -1,6 +1,6 @@
 # Concord design (M0)
 
-Status: decided on 2026-12-27. Changes after this point must update this file. Updated in M3 and M4 (see §9, §10).
+Status: decided on 2026-12-27. Changes after this point must update this file. Updated in M3, M4 and M5 (see §9–§11).
 
 ## 1. Decisions and their costs
 
@@ -182,6 +182,8 @@ users(id CHAR(36) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), rol
 3. Money: sum of `CHARGED` payments = sum of `CONFIRMED` order totals; every cancelled order that was charged is `REFUNDED`.
 4. No `eventId` is processed twice by the same service.
 
+Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the stricter per-order ones, are in §11.
+
 ## 8. Ports
 
 | Component | Port |
@@ -224,3 +226,26 @@ users(id CHAR(36) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), rol
 - **"Replay twice changes nothing"** is checked by an end-to-end test that compares whole-database snapshots. Breaking
   only `processed_events` didn't change state (the business-state checks are a second idempotency layer); breaking both
   did.
+
+## 11. Changes in M5
+
+- **Consistency checker** (`e2e-tests/ConsistencyChecker`): runs after every end-to-end test. It first waits until the
+  system is settled (consumer groups caught up, outboxes drained, no `PENDING` order), then reads all three databases
+  through the test's root connection plus every Kafka record, and reports every violation. §7 made precise:
+  - rule 1: `PENDING` longer than the timeout + 10 s is a violation;
+  - rule 2 adds per-order checks: `CONFIRMED` ⇔ reservation `COMMITTED`; a cancelled order's reservation is
+    `REJECTED`/`RELEASED`/`CANCELLED`; reserved units = ordered units;
+  - rule 3 adds: a confirmed order's payment is `CHARGED` with the order total; per customer, money taken = their
+    `CHARGED` payments;
+  - rule 4 is checked on **effects**, because the `processed_events` primary key already makes a duplicate row
+    impossible: every outbox row reached Kafka, every Kafka event has an outbox row, every handled event is in the
+    handler's `processed_events`, each saga step emitted exactly one event per order, and the dead-letter topics are
+    empty.
+  It lives in the tests because it needs to read every service's database (possible only with D8's single server and
+  root access); an admin endpoint per service is planned for M9.
+- **Crash tests** kill one service process at a time (`destroyForcibly`) during 30 orders and restart it; the outbox
+  crash test runs Order with `concord.outbox.scheduler-enabled=false` to make "saved but not published" certain.
+- **Test stack only:** consumers use `session.timeout.ms=6000` / `heartbeat.interval.ms=2000`, so a restarted service
+  doesn't wait the default 45 s for Kafka to drop its killed predecessor from the group. The services' own
+  `application.yml` keep Kafka's defaults.
+- No production code changed in M5.
