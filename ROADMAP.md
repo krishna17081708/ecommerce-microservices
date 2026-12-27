@@ -36,7 +36,7 @@ Rule for every milestone: **correctness first, UI last**. Gateway, auth and fron
 ### Frontend
 | Area | Choice | Used for |
 |---|---|---|
-| Framework | React + TypeScript + Vite (suggested; confirm in M8) | customer and admin screens |
+| Framework | React + TypeScript + Vite (confirmed in M8: React 19, React Router 8, Vitest) | customer and admin screens |
 | Design | `impeccable` skill (installed in `.claude/skills`) | planning, layout, polish, accessibility audit |
 | Order status | polling first; Server-Sent Events optional | PENDING → CONFIRMED/CANCELLED |
 

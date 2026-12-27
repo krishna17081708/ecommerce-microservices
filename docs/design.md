@@ -20,6 +20,9 @@ Status: decided on 2026-12-27. Changes after this point must update this file. U
 | D12 | Public routes (M7) | sign-up, log-in, `GET /api/products/**`; everything else needs a token | catalogue browsable before log-in | the catalogue can be scraped (rate limit only) |
 | D13 | Rate limit (M7) | in-memory token bucket per user (per IP without a token), 40 burst / 20 per s | no Redis to run | counts per gateway instance, reset on restart |
 | D14 | Exposure (M7) | only customer endpoints routed: orders, products, `/api/wallet`, notifications, auth | internal views (`/payments`, `/reservations`, `/balances/{id}`) can't be reached from outside | an admin needs its own route later (M9) |
+| D15 | Browser session (M8) | JWT in `sessionStorage`, decoded (not verified) for `sub`/`exp`; sign-out at `exp` or on 401 | no backend change; no CSRF exposure (header, not cookie) | readable by any script on the page (XSS); an `httpOnly` cookie would need gateway changes + CSRF protection |
+| D16 | Order status updates (M8) | **polling** with backoff (0.5 s → 1 s → 2 s), `Retry-After` on 429 | no push endpoint needed; sagas settle in ~1–2 s | wasted requests, up to one interval of delay, load grows with watchers; SSE would need a Kafka-to-HTTP endpoint |
+| D17 | Saga view (M8) | steps **derived from the final status** + reason; notification step only when found | never shows something the API can't prove | can't show when Inventory/Payment acted; a per-order event history endpoint would |
 
 Delivery guarantee: **at-least-once** end to end. The outbox may publish an event twice (crash after sending, before marking it sent), and Kafka may redeliver. Every consumer is idempotent (processed-events table), which turns at-least-once into "effectively once".
 
@@ -298,3 +301,27 @@ Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the
   forged `X-Customer-Id`; in a deployment only the gateway would be exposed (private network / Docker network).
   New accounts have no wallet yet (orders fail with `UNKNOWN_CUSTOMER`); a `UserRegistered` event opening a wallet
   would fix that. No refresh tokens, no log-out/revocation, no admin role use until M9.
+
+## 14. Changes in M8
+
+- **Frontend** (`frontend/`, React 19 + TypeScript + Vite 8, React Router 8; dev server `http://localhost:5173`, the
+  only origin the gateway's CORS allows). Calls only the gateway (`VITE_API_BASE_URL`, default
+  `http://localhost:8080`). Screens: log in / sign up, catalogue with live stock, order slip, order status, my orders,
+  wallet, notifications. No backend code changed.
+- **Session (D15):** the JWT is kept in `sessionStorage` (per tab), decoded but never verified in the browser
+  (`sub`, `exp`); the app signs out at `exp` and on any 401 to a request that carried the token. Cost: readable by
+  XSS; an `httpOnly` cookie would need gateway changes plus CSRF protection.
+- **Order status (D16):** polling `GET /orders/{id}` every 0.5 s (first 10 s), 1 s (to 60 s), then 2 s; `Retry-After`
+  honoured on 429; then `GET /notifications` until this order's notification appears (max 15 s). No SSE/WebSocket
+  endpoint yet.
+- **Proven steps only (D17):** saga steps on the order page are derived from the final status and `cancelReason`
+  (e.g. `PAYMENT_FAILED` ⇒ stock reserved then released); the notification step only when it was found. Timings use
+  the browser's clock from Place order, never the server's `createdAt`.
+- **Errors shown to the customer:** ProblemDetail title/detail; 503 on order create ⇒ "no order was created";
+  the correlation id is read but not shown (a customer has no use for it; it stays in the logs and on the order).
+- **Product photos:** five bundled stock photos (Pexels license, credits in `frontend/src/assets/products/`),
+  matched by product id in the frontend because Inventory has no image field; a product without one gets an
+  initial-letter plate.
+- **Not done yet:** both the gateway and the Order service add `X-Correlation-Id` to responses, so browsers see a
+  duplicated value (the client keeps the first); no refresh tokens or server-side log-out; new accounts still have no
+  wallet; no admin screens (M9).
