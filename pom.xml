@@ -21,7 +21,7 @@
         <java.version>21</java.version>
     </properties>
 
-    <!-- One module per service. Auth and gateway are added in M7. -->
+    <!-- One module per service, plus the gateway in front of them (M7). -->
     <modules>
         <module>events</module>
         <module>messaging</module>
@@ -29,6 +29,8 @@
         <module>inventory-service</module>
         <module>payment-service</module>
         <module>notification-service</module>
+        <module>auth-service</module>
+        <module>gateway</module>
         <!-- Last on purpose: its tests start the services' packaged jars, so they must be built first. -->
         <module>e2e-tests</module>
     </modules>

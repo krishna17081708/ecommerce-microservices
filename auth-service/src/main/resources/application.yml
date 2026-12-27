@@ -1,0 +1,44 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: auth-service
+  datasource:
+    # Each service has its own database and its own MySQL user (see infra/mysql/init).
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3307}/auth_db
+    username: auth_svc
+    password: ${SERVICE_DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  mvc:
+    problemdetails:
+      enabled: true            # standard JSON error bodies for validation errors
+
+concord:
+  auth:
+    jwt:
+      issuer: concord-auth     # the gateway rejects tokens with any other "iss"
+      ttl: 15m                 # short on purpose: there is no revocation (see design D10)
+      # PEM file with an RSA private key (PKCS#8). Empty = generate a new key at every start (fine for local runs
+      # and tests; every restart invalidates all tokens, and two instances would sign with different keys).
+      private-key-file: ${JWT_PRIVATE_KEY_FILE:}
+    demo-users:
+      # alice@concord.test, bob@concord.test, broke@concord.test, with the ids of the demo wallets (cust-alice …).
+      # A production setup turns this off.
+      enabled: true
+      password: ${DEMO_USER_PASSWORD:concord-demo-123}
+
+logging:
+  pattern:
+    level: "%5p [corr=%X{correlationId:-}]"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The whole system for one test run: MySQL and Kafka in containers, and the four services as real processes
+ * The whole system for one test run: MySQL and Kafka in containers, the five services and the gateway as real processes
  * ({@code java -jar <service>.jar}), each with its own application.yml, Flyway migrations, demo seed data and MySQL
  * user — exactly what runs in production, only pointed at the containers.
  *
@@ -52,6 +52,8 @@ final class ConcordStack implements AutoCloseable {
     final int inventoryPort = freePort();
     final int paymentPort = freePort();
     final int notificationPort = freePort();
+    final int authPort = freePort();
+    final int gatewayPort = freePort();
 
     void start() throws Exception {
         mysql.start();
@@ -60,12 +62,20 @@ final class ConcordStack implements AutoCloseable {
         start("inventory-service", inventoryPort, "inventory_db");
         start("payment-service", paymentPort, "payment_db");
         start("notification-service", notificationPort, "notification_db");
+        start("auth-service", authPort, "auth_db");
         start("order-service", orderPort, "order_db",
                 "--concord.inventory.base-url=http://localhost:" + inventoryPort,
                 // short timeout so the timeout test doesn't wait 2 minutes; still far above a normal saga (~1-2 s)
                 "--concord.order.timeout.pending-timeout=" + ORDER_TIMEOUT.toSeconds() + "s",
                 "--concord.order.timeout.check-interval-ms=1000");
-        for (int port : List.of(inventoryPort, paymentPort, notificationPort, orderPort)) {
+        // the gateway has no database and no Kafka: only where each service lives
+        startProcess("gateway", gatewayPort, List.of(
+                "--AUTH_URL=http://localhost:" + authPort,
+                "--ORDER_URL=http://localhost:" + orderPort,
+                "--INVENTORY_URL=http://localhost:" + inventoryPort,
+                "--PAYMENT_URL=http://localhost:" + paymentPort,
+                "--NOTIFICATION_URL=http://localhost:" + notificationPort));
+        for (int port : List.of(inventoryPort, paymentPort, notificationPort, authPort, orderPort, gatewayPort)) {
             awaitHealthy(port);
         }
     }
@@ -84,17 +94,7 @@ final class ConcordStack implements AutoCloseable {
     }
 
     private void start(String service, int port, String database, String... extraArgs) throws IOException {
-        Path jar = root().resolve(service + "/target/" + service + "-" + System.getProperty("concord.version") + ".jar");
-        if (!Files.exists(jar)) {
-            throw new IllegalStateException(jar + " not found: build it first (./mvnw verify builds everything)");
-        }
-        Path logDir = Path.of("target", "e2e-logs");
-        Files.createDirectories(logDir);
-        List<String> command = new ArrayList<>(List.of(
-                ProcessHandle.current().info().command().orElse("java"),
-                "-Xmx256m",
-                "-jar", jar.toString(),
-                "--server.port=" + port,
+        List<String> args = new ArrayList<>(List.of(
                 "--spring.datasource.url=jdbc:mysql://" + mysql.getHost() + ":" + mysql.getMappedPort(3306) + "/" + database,
                 "--spring.datasource.password=" + DB_PASSWORD,
                 "--spring.kafka.bootstrap-servers=" + kafka.getBootstrapServers(),
@@ -103,7 +103,22 @@ final class ConcordStack implements AutoCloseable {
                 // short. Cost in production: a GC pause or network blip longer than this triggers a rebalance.
                 "--spring.kafka.consumer.properties.session.timeout.ms=6000",
                 "--spring.kafka.consumer.properties.heartbeat.interval.ms=2000"));
-        command.addAll(List.of(extraArgs));
+        args.addAll(List.of(extraArgs));
+        startProcess(service, port, args);
+    }
+
+    private void startProcess(String service, int port, List<String> args) throws IOException {
+        Path jar = root().resolve(service + "/target/" + service + "-" + System.getProperty("concord.version") + ".jar");
+        if (!Files.exists(jar)) {
+            throw new IllegalStateException(jar + " not found: build it first (./mvnw verify builds everything)");
+        }
+        Files.createDirectories(Path.of("target", "e2e-logs"));
+        List<String> command = new ArrayList<>(List.of(
+                ProcessHandle.current().info().command().orElse("java"),
+                "-Xmx256m",
+                "-jar", jar.toString(),
+                "--server.port=" + port));
+        command.addAll(args);
         commands.put(service, command);
         launch(service);
     }

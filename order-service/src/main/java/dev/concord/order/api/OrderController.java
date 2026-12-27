@@ -12,9 +12,11 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.util.List;
 
 /**
  * Order API.
@@ -49,6 +51,17 @@ public class OrderController {
                 correlationId);
         // the filter already put X-Correlation-Id on the response
         return ResponseEntity.created(URI.create("/orders/" + order.getId())).body(OrderResponse.from(order));
+    }
+
+    /** {@code GET /orders?limit=20}: the caller's own orders, newest first (for "my orders" in the UI). */
+    @GetMapping
+    public List<OrderResponse> mine(@RequestHeader(CUSTOMER_HEADER) String customerId,
+                                    @RequestParam(defaultValue = "20") int limit) {
+        if (limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("limit must be 1-100");
+        }
+        return orderService.listForCustomer(requireCustomer(customerId), limit).stream()
+                .map(OrderResponse::from).toList();
     }
 
     @GetMapping("/{orderId}")

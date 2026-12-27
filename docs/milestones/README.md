@@ -12,6 +12,7 @@ was built, the flow, the concepts and the trade-offs. Paste them in order: each 
 | M4 — Idempotency and failure handling | [M4-failure-handling.md](M4-failure-handling.md) | done |
 | M5 — Proof tests | [M5-proof-tests.md](M5-proof-tests.md) | done |
 | M6 — Notification service | [M6-notification-service.md](M6-notification-service.md) | done |
-| M7 — Auth and API gateway | written when M7 is finished | next |
+| M7 — Auth and API gateway | [M7-auth-and-gateway.md](M7-auth-and-gateway.md) | done |
+| M8 — Frontend: customer screens | written when M8 is finished | next |
 
 The plan for all milestones is in [../../ROADMAP.md](../../ROADMAP.md); the design is in [../design.md](../design.md).

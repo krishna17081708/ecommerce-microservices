@@ -1,6 +1,6 @@
 # Concord design (M0)
 
-Status: decided on 2026-12-27. Changes after this point must update this file. Updated in M3–M6 (see §9–§12).
+Status: decided on 2026-12-27. Changes after this point must update this file. Updated in M3–M7 (see §9–§13).
 
 ## 1. Decisions and their costs
 
@@ -14,7 +14,12 @@ Status: decided on 2026-12-27. Changes after this point must update this file. U
 | D6 | Compensation trigger | **`OrderCancelled` is the single trigger** for releasing stock and refunding | one path for every cancel reason (rejected stock, failed payment, timeout) | the order shows CANCELLED a moment before stock is actually back |
 | D7 | Product price at order time | Order calls Inventory's catalogue API **once at creation** and stores a **snapshot** (name, price) in the order lines | the client is never trusted with prices; old orders keep the price paid | creating an order fails (HTTP 503) while Inventory is down |
 | D8 | Infrastructure | **One MySQL server, one database + one user per service** | saves memory on an 8 GB Docker; MySQL permissions still enforce "no reading other services' data" | the services share one server's failure and load; in production they would be separate servers |
-| D9 | Customer identity before M7 | `X-Customer-Id` header | lets M1–M6 run without auth | not secure; replaced by the gateway-verified user id in M7 |
+| D9 | Customer identity before M7 | `X-Customer-Id` header | lets M1–M6 run without auth | not secure on its own; since M7 the gateway sets it from a verified token (D11) |
+| D10 | Tokens (M7) | **RS256 JWT**, 15 min, signed by Auth; the gateway verifies with Auth's public key (JWKS) | the gateway can check tokens but never mint one; no call to Auth per request | no revocation before expiry; a key to manage (without a configured key, Auth generates one per start, so tokens die on restart) |
+| D11 | Trust boundary (M7) | gateway **removes** client `X-Customer-Id`/`X-User-Role`, sets them from the token; services trust the header | services stay simple (no JWT code in each) | only safe if services are reachable solely through the gateway (network isolation) |
+| D12 | Public routes (M7) | sign-up, log-in, `GET /api/products/**`; everything else needs a token | catalogue browsable before log-in | the catalogue can be scraped (rate limit only) |
+| D13 | Rate limit (M7) | in-memory token bucket per user (per IP without a token), 40 burst / 20 per s | no Redis to run | counts per gateway instance, reset on restart |
+| D14 | Exposure (M7) | only customer endpoints routed: orders, products, `/api/wallet`, notifications, auth | internal views (`/payments`, `/reservations`, `/balances/{id}`) can't be reached from outside | an admin needs its own route later (M9) |
 
 Delivery guarantee: **at-least-once** end to end. The outbox may publish an event twice (crash after sending, before marking it sent), and Kafka may redeliver. Every consumer is idempotent (processed-events table), which turns at-least-once into "effectively once".
 
@@ -174,7 +179,8 @@ notifications(id BIGINT AUTO_INCREMENT PK, event_id CHAR(36) UNIQUE, order_id CH
 
 auth_db (M7)
 ```sql
-users(id CHAR(36) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), role VARCHAR(20), created_at)
+users(id VARCHAR(64) PK, email VARCHAR(254) UNIQUE, password_hash VARCHAR(100), role VARCHAR(20), created_at)
+-- id VARCHAR(64), not CHAR(36): it IS the customer id (demo users keep the wallet ids cust-alice …; new users a UUID)
 ```
 
 ## 7. Consistency rules (checked after every proof test in M5)
@@ -271,3 +277,24 @@ Built in M5 as `ConsistencyChecker` (e2e tests); the exact checks, including the
   notifications, so "replay twice changes nothing" covers them too.
 - Notification is a leaf: if it is down, orders still complete; notifications are sent when it comes back
   (it resumes from its committed offsets).
+
+## 13. Changes in M7
+
+- **Auth service** (8085, `auth_db`): `POST /auth/signup` (email, password 8–72 chars: 72 is all BCrypt reads),
+  `POST /auth/login` → `{accessToken, tokenType: Bearer, expiresIn: 900}`, `GET /.well-known/jwks.json` (public key
+  only). BCrypt (cost 10) password hashes; email stored lower-case, unique; one error message for "unknown email" and
+  "wrong password", and the unknown case still runs a BCrypt check (no timing hint). Claims: `iss`, `sub` (user id =
+  customer id), `role`, `iat`, `exp`, `jti`; no email (a JWT is readable by whoever holds it). Demo users
+  alice/bob/broke@concord.test get the ids of the demo wallets (seeded in code, `concord.auth.demo-users.*`).
+- **Gateway** (8080, Spring Cloud Gateway 5.1 / release train 2026.0.1, reactive): routes `/api/auth/{signup,login}`,
+  `/api/orders/**`, `GET /api/products/**`, `GET /api/wallet`, `GET /api/notifications` (prefix `/api` stripped).
+  JWT check (RS256 only, signature, expiry with 60 s skew, issuer, subject) → 401; identity headers (D11);
+  correlation id at the edge (same rule as Order's filter; also on 401 responses); CORS for `http://localhost:5173`
+  (GET/POST, headers Authorization/Content-Type/X-Correlation-Id, no credentials); rate limit (D13) → 429 +
+  `Retry-After: 1`. Stateless: no session, no CSRF token (no cookies).
+- **Service changes:** Order `GET /orders?limit=` (the caller's own orders, newest first; index `(customer_id,
+  created_at)`); Payment `GET /wallet` (the caller's balance). Existing ownership rule kept: someone else's order is 404.
+- **Not done yet:** services still listen on their own ports on this machine, so anyone local could call them with a
+  forged `X-Customer-Id`; in a deployment only the gateway would be exposed (private network / Docker network).
+  New accounts have no wallet yet (orders fail with `UNKNOWN_CUSTOMER`); a `UserRegistered` event opening a wallet
+  would fix that. No refresh tokens, no log-out/revocation, no admin role use until M9.

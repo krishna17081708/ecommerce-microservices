@@ -10,6 +10,9 @@ import java.util.List;
 
 public interface OrderRepository extends JpaRepository<Order, String> {
 
+    /** "My orders", newest first; served by the M1 index (customer_id, created_at). */
+    List<Order> findByCustomerIdOrderByCreatedAtDesc(String customerId, Limit limit);
+
     /**
      * Ids of orders still PENDING that were created before {@code cutoff}, oldest first. Served by the
      * {@code (status, created_at)} index, so the checker doesn't scan the whole table.

@@ -225,6 +225,13 @@ class PaymentSagaTest {
         mvc.perform(get("/payments/" + event.orderId())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CHARGED"))
                 .andExpect(jsonPath("$.amount").value(120.0));
+
+        // M7: /wallet is the caller's own balance, by the X-Customer-Id the gateway sets
+        mvc.perform(get("/wallet").header("X-Customer-Id", customer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.customerId").value(customer))
+                .andExpect(jsonPath("$.balance").value(380.0));
+        mvc.perform(get("/wallet").header("X-Customer-Id", "nobody")).andExpect(status().isNotFound());
+        mvc.perform(get("/wallet")).andExpect(status().isBadRequest());
     }
 
     // ---------------------------------------------------------------- helpers

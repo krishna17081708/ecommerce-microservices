@@ -218,6 +218,26 @@ class OrderOutboxIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
+    /** M7: "my orders" lists only the caller's orders, newest first, and the limit is bounded. */
+    @Test
+    void myOrders_listsOnlyMine_newestFirst() throws Exception {
+        String customer = "cust-list-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        String first = placeOrder(customer);
+        String second = placeOrder(customer);
+        placeOrder("someone-else-" + customer);
+
+        mvc.perform(get("/orders").header("X-Customer-Id", customer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].orderId").value(second))
+                .andExpect(jsonPath("$[1].orderId").value(first));
+        mvc.perform(get("/orders").header("X-Customer-Id", customer).param("limit", "1"))
+                .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/orders").header("X-Customer-Id", customer).param("limit", "101"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/orders")).andExpect(status().isBadRequest());
+    }
+
     @Test
     void unsafeCorrelationIdIsReplaced_andTheIdIsStoredWithTheOrder() throws Exception {
         String tooLong = "x".repeat(65);

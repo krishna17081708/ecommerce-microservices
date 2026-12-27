@@ -16,6 +16,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.HashSet;
 import java.util.List;
+import org.springframework.data.domain.Limit;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -65,6 +67,12 @@ public class OrderService {
     /** Returns the order only if it belongs to this customer; someone else's order looks like "not found". */
     public Optional<Order> findForCustomer(String orderId, String customerId) {
         return orderRepository.findById(orderId).filter(order -> order.getCustomerId().equals(customerId));
+    }
+
+    /** The customer's own orders, newest first (M7: the only list there is, so nobody can list other people's). */
+    @Transactional(readOnly = true)
+    public List<Order> listForCustomer(String customerId, int limit) {
+        return orderRepository.findByCustomerIdOrderByCreatedAtDesc(customerId, Limit.of(limit));
     }
 
     /** Prices every line from ONE catalogue lookup, and checks the order uses a single currency. */
